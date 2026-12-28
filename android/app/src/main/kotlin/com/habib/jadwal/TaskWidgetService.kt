@@ -32,7 +32,7 @@ private class TaskWidgetFactory(
         row.setTextViewText(R.id.task_title, title)
         row.setTextViewText(R.id.task_done_title, TaskWidgetProvider.doneLabel(title))
         row.setDisplayedChild(R.id.task_titles, if (done) 1 else 0)
-        row.setTextViewText(R.id.task_time, item.optString("time").replace(':', '.'))
+        row.setTextViewText(R.id.task_time, TaskWidgetProvider.clockLabel(item))
         row.setImageViewResource(
             R.id.task_check,
             if (done) R.drawable.widget_check_on else R.drawable.widget_check_off,

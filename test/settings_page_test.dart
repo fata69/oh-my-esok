@@ -134,7 +134,10 @@ void main() {
       final last = find.text('1 hari sebelum tenggat');
       await tester.ensureVisible(last);
       expect(last.hitTestable(), findsOneWidget);
-      expect(find.byType(RadioListTile<int>), findsNWidgets(4));
+      expect(find.byType(RadioListTile<int>), findsNWidgets(7));
+      for (final minutes in [5, 10, 15]) {
+        expect(find.text('$minutes menit sebelum tenggat'), findsOneWidget);
+      }
       expect(tester.takeException(), isNull);
       final close = find.byTooltip('Tutup');
       await tester.ensureVisible(close);

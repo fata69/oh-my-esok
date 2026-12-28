@@ -23,6 +23,9 @@ import 'agenda_loading.dart';
 import 'calendar_sheet.dart';
 import 'day_review_sheet.dart';
 import 'glass_controls.dart';
+import 'universal_search.dart';
+import 'money_page.dart';
+import '../data/money_transaction.dart';
 import 'motion.dart';
 import 'note_editor_page.dart';
 import 'notes_library.dart';
@@ -64,6 +67,12 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
     super.initState();
     _controller = PageController(initialPage: _basePage);
     WidgetsBinding.instance.addObserver(this);
+    WidgetSync.onReminderCompletion(() {
+      if (mounted &&
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+        _refreshCompletions();
+      }
+    });
     _widgetClicks = HomeWidget.widgetClicked.listen((uri) {
       if (uri == null || !mounted) return;
       final startup = _startupWidgetLinks;
@@ -108,6 +117,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    WidgetSync.onReminderCompletion(null);
     _widgetClicks?.cancel();
     _sharedReceipts?.cancel();
     _controller.dispose();
@@ -117,6 +127,10 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed || _dayReviewOpen) return;
+    _refreshCompletions();
+  }
+
+  void _refreshCompletions() {
     final store = context.read<TaskStore>();
     unawaited(
       _queueCompletionUpdate(() async {
@@ -150,6 +164,24 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
       duration: EsokMotion.enter,
       curve: EsokMotion.settle,
     );
+  }
+
+  Future<void> _search() async {
+    final item = await Navigator.of(context)
+        .push<Object>(EsokMotion.route<Object>((_) => const UniversalSearch()));
+    if (!mounted || item == null) return;
+    if (item is DayNote) {
+      _selectNotes(true);
+      await _openNote(item);
+    } else if (item is Task) {
+      final task = await context.read<TaskStore>().taskById(item.id);
+      if (task == null || !mounted) return;
+      _selectNotes(false);
+      await _jumpTo(task.date, animate: false);
+      if (mounted) await _openTask(task);
+    } else if (item is MoneyTransaction) {
+      await MoneyPage.openSearchResult(context, item);
+    }
   }
 
   Future<void> _openCalendar() async {
@@ -749,6 +781,16 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
       headerAction: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
+          if (_showNotes ||
+              (MediaQuery.sizeOf(context).width >= 400 &&
+                  MediaQuery.textScalerOf(context).scale(14) <= 14)) ...[
+            EsokToolbarIconButton(
+              icon: CupertinoIcons.search,
+              tooltip: 'Cari semua',
+              onTap: _search,
+            ),
+            const SizedBox(width: 8),
+          ],
           if (!_showNotes) ...[
             EsokToolbarPillButton(
               icon: CupertinoIcons.moon,
@@ -761,7 +803,9 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
             tooltip: 'Opsi lainnya',
             dividerBefore: 2,
             onSelected: (value) {
-              if (value == 'alarms') {
+              if (value == 'search') {
+                _search();
+              } else if (value == 'alarms') {
                 TaskNotifier.instance.requestExactAlarms();
               } else if (value == 'battery') {
                 _openBatterySettings();
@@ -772,7 +816,12 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
               }
             },
             actions: const [
-              EsokMenuAction('alarms', 'Alarm & pengingat', CupertinoIcons.alarm),
+              EsokMenuAction('search', 'Cari semua', CupertinoIcons.search),
+              EsokMenuAction(
+                'alarms',
+                'Alarm & pengingat',
+                CupertinoIcons.alarm,
+              ),
               EsokMenuAction(
                 'battery',
                 'Setelan baterai',
@@ -824,6 +873,8 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 onOpen: _openTask,
                 onCreate: _openEditor,
                 onCloseDay: () => _openDayReview(date),
+                onPreviousReview: () =>
+                    _openDayReview(date.subtract(const Duration(days: 1))),
                 onJumpToday: () => _jumpTo(today()),
                 onJumpNext: () => _jumpTo(date.add(const Duration(days: 1))),
               );
@@ -841,7 +892,12 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
 }
 
 class _DayData {
-  const _DayData({required this.tasks, required this.nextDayTasks});
+  const _DayData({
+    required this.tasks,
+    required this.nextDayTasks,
+    required this.overdue,
+  });
+  final int overdue;
 
   final List<Task> tasks;
   final List<Task> nextDayTasks;
@@ -857,6 +913,7 @@ class _DayPane extends StatefulWidget {
     required this.onOpen,
     required this.onCreate,
     required this.onCloseDay,
+    required this.onPreviousReview,
     required this.onJumpToday,
     required this.onJumpNext,
   });
@@ -868,6 +925,7 @@ class _DayPane extends StatefulWidget {
   final ValueChanged<Task> onOpen;
   final VoidCallback onCreate;
   final VoidCallback onCloseDay;
+  final VoidCallback onPreviousReview;
   final VoidCallback onJumpToday;
   final VoidCallback onJumpNext;
 
@@ -887,7 +945,8 @@ class _DayPaneState extends State<_DayPane> {
   @override
   void didUpdateWidget(_DayPane oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.revision != widget.revision) {
+    if (oldWidget.date != widget.date ||
+        oldWidget.revision != widget.revision) {
       _load();
     }
   }
@@ -898,8 +957,16 @@ class _DayPaneState extends State<_DayPane> {
         Future.wait([
           store.tasksFor(widget.date),
           store.tasksFor(widget.date.add(const Duration(days: 1))),
+          if (widget.date == today())
+            store.tasksFor(widget.date.subtract(const Duration(days: 1))),
         ]).then((results) {
-          return _DayData(tasks: results[0], nextDayTasks: results[1]);
+          return _DayData(
+            tasks: results[0],
+            nextDayTasks: results[1],
+            overdue: results.length < 3
+                ? 0
+                : results[2].where((t) => !t.isDone && !t.isRecurring).length,
+          );
         });
   }
 
@@ -936,7 +1003,20 @@ class _DayPaneState extends State<_DayPane> {
             );
             return time == 0 ? a.createdAt.compareTo(b.createdAt) : time;
           });
-        final undone = tasks.where((task) => !task.isDone).length;
+        final active = tasks.where((t) => !t.isDone).toList();
+        final done = tasks.where((t) => t.isDone).toList();
+        final undone = active.length;
+        final colors = EsokColors.of(context);
+        List<Widget> rows(List<Task> group) => [
+          for (final (index, task) in group.indexed)
+            _TaskRow(
+              key: ValueKey(task.id),
+              task: task,
+              showDivider: index != group.length - 1,
+              onToggle: () => widget.onToggle(task),
+              onOpen: () => widget.onOpen(task),
+            ),
+        ];
         final isPast = widget.date.isBefore(today());
 
         return ListView(
@@ -948,6 +1028,7 @@ class _DayPaneState extends State<_DayPane> {
           ),
           children: [
             AgendaHeading(
+              upcoming: widget.date == today() && active.isNotEmpty,
               progress: tasks.isEmpty
                   ? 'Belum ada agenda'
                   : '${tasks.length - undone} dari ${tasks.length} selesai',
@@ -962,7 +1043,9 @@ class _DayPaneState extends State<_DayPane> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Hari ini masih luang.',
+                          widget.date == today()
+                              ? 'Hari ini masih luang.'
+                              : 'Belum ada agenda di tanggal ini.',
                           style: Theme.of(context).textTheme.bodyLarge
                               ?.copyWith(fontWeight: FontWeight.w500),
                         ),
@@ -981,19 +1064,86 @@ class _DayPaneState extends State<_DayPane> {
                   ),
                 ],
               )
-            else
+            else if (active.isNotEmpty)
+              EsokContentGroup(children: rows(active)),
+            if (data.overdue > 0 || done.isNotEmpty) ...[
+              if (tasks.isEmpty || active.isNotEmpty)
+                const SizedBox(height: 10),
               EsokContentGroup(
                 children: [
-                  for (final (index, task) in tasks.indexed)
-                    _TaskRow(
-                      key: ValueKey(task.id),
-                      task: task,
-                      showDivider: index != tasks.length - 1,
-                      onToggle: () => widget.onToggle(task),
-                      onOpen: () => widget.onOpen(task),
+                  if (data.overdue > 0)
+                    ListTile(
+                      leading: const Icon(Icons.history, size: 20),
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                      ),
+                      minLeadingWidth: 20,
+                      title: Text(
+                        '${data.overdue} agenda kemarin belum selesai',
+                        style: Theme.of(context).textTheme.bodyMedium,
+                      ),
+                      trailing: const Icon(Icons.chevron_right, size: 20),
+                      onTap: widget.onPreviousReview,
                     ),
+                  if (done.isNotEmpty) ...[
+                    if (data.overdue > 0)
+                      const Divider(height: 1, indent: 48, endIndent: 12),
+                    ExpansionTile(
+                      key: const ValueKey('agenda-completed'),
+                      tilePadding: const EdgeInsets.symmetric(horizontal: 14),
+                      collapsedShape: const Border(),
+                      shape: const Border(),
+                      collapsedIconColor: colors.muted,
+                      iconColor: colors.muted,
+                      expansionAnimationStyle: EsokMotion.reduced(context)
+                          ? AnimationStyle.noAnimation
+                          : AnimationStyle(duration: EsokMotion.feedback),
+                      title: Row(
+                        children: [
+                          Icon(
+                            Icons.check_circle,
+                            color: colors.tint,
+                            size: 20,
+                          ),
+                          const SizedBox(width: 14),
+                          Flexible(
+                            child: Text(
+                              'Selesai',
+                              style: Theme.of(context).textTheme.bodyMedium,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: colors.canvas,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 2,
+                              ),
+                              child: Text(
+                                '${done.length}',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: colors.muted,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      children: [
+                        const Divider(height: 1, indent: 48, endIndent: 12),
+                        ...rows(done),
+                      ],
+                    ),
+                  ],
                 ],
               ),
+            ],
             if (isPast && undone > 0) ...[
               const SizedBox(height: 20),
               _LateNote(count: undone),
@@ -1185,16 +1335,7 @@ class _TaskRow extends StatelessWidget {
                                       ),
                                       if (task.scheduledTime != null) ...[
                                         const SizedBox(width: 12),
-                                        Text(
-                                          timeText(task.scheduledTime),
-                                          style: TextStyle(
-                                            fontSize: 13,
-                                            color: colors.muted,
-                                            fontFeatures: [
-                                              FontFeature.tabularFigures(),
-                                            ],
-                                          ),
-                                        ),
+                                        _TaskTime(task),
                                       ],
                                     ],
                                   ),
@@ -1234,6 +1375,47 @@ class _TaskRow extends StatelessWidget {
   }
 }
 
+class _TaskTime extends StatelessWidget {
+  const _TaskTime(this.task);
+  final Task task;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = EsokColors.of(context);
+    final time = timeText(task.scheduledTime);
+    const style = TextStyle(
+      fontSize: 13,
+      fontFeatures: [FontFeature.tabularFigures()],
+    );
+    if (task.isDone) {
+      return Text(time, style: style.copyWith(color: colors.muted));
+    }
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: colors.tint.withValues(alpha: .09),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(CupertinoIcons.bell, size: 14, color: colors.tint),
+            const SizedBox(width: 4),
+            Text(
+              time,
+              style: style.copyWith(
+                color: colors.tint,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _RecurringTaskDetails extends StatelessWidget {
   const _RecurringTaskDetails({
     required this.task,
@@ -1269,8 +1451,7 @@ class _RecurringTaskDetails extends StatelessWidget {
           runSpacing: 4,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            if (task.scheduledTime != null)
-              Text(timeText(task.scheduledTime), style: metaStyle),
+            if (task.scheduledTime != null) _TaskTime(task),
             Semantics(
               label: repeat.summary(task.date),
               excludeSemantics: true,

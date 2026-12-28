@@ -9,8 +9,10 @@ import '../data/money_transaction.dart';
 import '../data/payday_dao.dart';
 import '../data/task.dart';
 import '../state/money_store.dart';
+import '../state/settings_store.dart';
 import '../state/payday_projection.dart';
 import '../util/format.dart';
+import 'amount_privacy.dart';
 import 'glass_controls.dart';
 import 'motion.dart';
 import 'tab_layout.dart';
@@ -32,10 +34,16 @@ class PaydayOverview extends StatelessWidget {
     final projection = _project(store, plan);
     final firstShort = projection.firstShort;
     final payday = projection.payday;
+    final reserve =
+        context.watch<SettingsStore?>()?.reserveFor(
+          plan.schedule?.accountId ?? '',
+        ) ??
+        0;
+    final daily = projection.dailyAllowance(dateKey(today()), reserve: reserve);
     final status = firstShort != null
-        ? 'Perkiraan kurang ${rupiahText(firstShort.balance.abs())} pada ${_shortDay(firstShort.date)}'
+        ? 'Perkiraan kurang ${context.money(firstShort.balance.abs())} pada ${_shortDay(firstShort.date)}'
         : payday != null
-        ? 'Perkiraan sisa ${rupiahText(projection.remaining)} sampai ${_shortDay(payday)}'
+        ? 'Sisa ${context.money(projection.remaining)} · ${_shortDay(payday)}'
         : 'Atur tanggal gajian dan tagihan';
     return Padding(
       padding: const EdgeInsets.only(top: 16),
@@ -44,7 +52,11 @@ class PaydayOverview extends StatelessWidget {
             ? Icons.calendar_today_outlined
             : Icons.info_outline,
         title: 'Sampai Gajian',
-        subtitle: status,
+        subtitle: context.amountsHidden && payday != null
+            ? 'Gajian ${_shortDay(payday)}'
+            : daily != null && firstShort == null
+            ? '≈ ${rupiahText(daily.amount)}/hari · ${daily.days} hari\n$status'
+            : status,
         iconColor: firstShort == null ? null : _warningInk(context),
         onTap: () async {
           if (plan.isEmpty && !await _editSchedule(context, store)) {
@@ -74,6 +86,9 @@ class _PaydayPage extends StatelessWidget {
     };
     final now = today();
     final day = dateKey(now);
+    final settings = context.watch<SettingsStore?>();
+    final reserve = settings?.reserveFor(account?.id ?? '') ?? 0;
+    final daily = projection.dailyAllowance(day, reserve: reserve);
     final lookAhead = dateKey(DateTime(now.year, now.month + 2));
     final scheduledBills = [
       for (final bill in plan.bills)
@@ -89,7 +104,10 @@ class _PaydayPage extends StatelessWidget {
               title: bill.name,
               subtitle:
                   '${_shortDay(due)} · ${store.accountName(bill.accountId)}',
-              trailing: Text(rupiahText(bill.amount), textAlign: TextAlign.end),
+              trailing: Text(
+                context.money(bill.amount),
+                textAlign: TextAlign.end,
+              ),
               onTap: () =>
                   _push(context, _BillPage(billId: bill.id, dueDate: due)),
             ),
@@ -115,7 +133,9 @@ class _PaydayPage extends StatelessWidget {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      rupiahText(short?.balance.abs() ?? projection.remaining),
+                      context.money(
+                        short?.balance.abs() ?? projection.remaining,
+                      ),
                       style: text.headlineMedium?.copyWith(
                         color: short == null
                             ? EsokColors.incomeInk(Theme.of(context).brightness)
@@ -131,11 +151,42 @@ class _PaydayPage extends StatelessWidget {
                           : 'Mulai ${_fullDay(short.date)} · ${account.name}',
                       style: text.bodyMedium,
                     ),
+                    if (daily != null && !context.amountsHidden) ...[
+                      const Divider(height: 28),
+                      Text(
+                        '≈ ${rupiahText(daily.amount)} / hari',
+                        style: text.titleLarge?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Sisa setelah tagihan dikurangi dana cadangan, dibagi ${daily.days} hari sampai sehari sebelum gajian.',
+                        style: text.bodyMedium,
+                      ),
+                      if (settings != null)
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: TextButton.icon(
+                            onPressed: () => _editReserve(
+                              context,
+                              settings,
+                              account.id,
+                              reserve,
+                            ),
+                            icon: const Icon(Icons.savings_outlined, size: 18),
+                            label: Text(
+                              'Dana cadangan · ${rupiahText(reserve)}',
+                            ),
+                          ),
+                        ),
+                    ] else if (payday == day)
+                      Text('Hari ini jadwal gajian.', style: text.bodyMedium),
                     if (short != null &&
                         short.balance != projection.remaining) ...[
                       const SizedBox(height: 4),
                       Text(
-                        'Menjelang gajian, kurang ${rupiahText(projection.remaining.abs())}',
+                        'Menjelang gajian, kurang ${context.money(projection.remaining.abs())}',
                         style: text.bodyMedium,
                       ),
                     ],
@@ -185,7 +236,7 @@ class _PaydayPage extends StatelessWidget {
               title: item.bill.name,
               subtitle: _billSubtitle(item),
               trailing: Text(
-                rupiahText(item.bill.amount),
+                context.money(item.bill.amount),
                 textAlign: TextAlign.end,
               ),
               onTap: () => _push(
@@ -277,7 +328,7 @@ class _BillPageState extends State<_BillPage> {
         title: 'Hubungkan transaksi',
         children: [
           Text(
-            '${bill.name} · ${rupiahText(bill.amount)} · ${store.accountName(bill.accountId)}',
+            '${bill.name} · ${context.money(bill.amount)} · ${store.accountName(bill.accountId)}',
           ),
           const SizedBox(height: 12),
           if (matches.isEmpty)
@@ -292,7 +343,7 @@ class _BillPageState extends State<_BillPage> {
                   icon: Icons.account_balance_wallet_outlined,
                   title: match.note ?? 'Pengeluaran',
                   subtitle: _fullDay(match.date),
-                  trailing: Text(rupiahText(match.amount)),
+                  trailing: Text(context.money(match.amount)),
                   onTap: () => Navigator.pop(context, match),
                 ),
               ),
@@ -303,8 +354,9 @@ class _BillPageState extends State<_BillPage> {
     final confirmed = await _confirm(
       context,
       title: 'Hubungkan pembayaran?',
-      content:
-          '${transaction.note ?? 'Pengeluaran'} · ${rupiahText(transaction.amount)}',
+      content: context.read<SettingsStore?>()?.hideAmounts == true
+          ? transaction.note ?? 'Pengeluaran'
+          : '${transaction.note ?? 'Pengeluaran'} · ${rupiahText(transaction.amount)}',
       action: 'Hubungkan',
     );
     if (!confirmed || !mounted) return;
@@ -390,13 +442,13 @@ class _BillPageState extends State<_BillPage> {
           style: text.bodyMedium,
         ),
         const SizedBox(height: 4),
-        Text(rupiahText(bill.amount), style: text.headlineMedium),
+        Text(context.money(bill.amount), style: text.headlineMedium),
         const SizedBox(height: 4),
         Text(store.accountName(bill.accountId), style: text.bodyMedium),
         if (projected != null) ...[
           const SizedBox(height: 8),
           Text(
-            'Perkiraan saldo setelah tagihan ${rupiahText(projected.balanceAfter)}',
+            'Perkiraan saldo setelah tagihan ${context.money(projected.balanceAfter)}',
             style: text.bodyMedium,
           ),
         ],
@@ -417,7 +469,7 @@ class _BillPageState extends State<_BillPage> {
                   icon: Icons.receipt_long_outlined,
                   title: transaction.note ?? 'Pengeluaran',
                   subtitle: _fullDay(transaction.date),
-                  trailing: Text(rupiahText(transaction.amount)),
+                  trailing: Text(context.money(transaction.amount)),
                   onTap: () => Navigator.of(context).push<String>(
                     MaterialPageRoute(
                       builder: (_) => TxEditorPage(transaction: transaction),
@@ -475,6 +527,59 @@ class _BillPageState extends State<_BillPage> {
         ),
       ],
     );
+  }
+}
+
+Future<void> _editReserve(
+  BuildContext context,
+  SettingsStore settings,
+  String id,
+  int current,
+) async {
+  var value = current;
+  final saved = await showDialog<int>(
+    context: context,
+    builder: (dialog) => AlertDialog(
+      title: const Text('Dana cadangan'),
+      content: SingleChildScrollView(
+        child: TextFormField(
+          initialValue: current == 0 ? '' : current.toString(),
+          autofocus: true,
+          keyboardType: TextInputType.number,
+          inputFormatters: [
+            FilteringTextInputFormatter.digitsOnly,
+            LengthLimitingTextInputFormatter(12),
+          ],
+          onChanged: (text) => value = int.tryParse(text) ?? 0,
+          decoration: const InputDecoration(
+            prefixText: 'Rp ',
+            hintText: '0',
+            helperMaxLines: 4,
+            helperText: 'Hanya mengurangi perkiraan harian di dompet ini. Saldo tetap sama.',
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(dialog),
+          child: const Text('Batal'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(dialog, value),
+          child: const Text('Simpan'),
+        ),
+      ],
+    ),
+  );
+  if (saved == null) return;
+  try {
+    await settings.setReserve(id, saved);
+  } catch (_) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Dana cadangan belum tersimpan.')),
+      );
+    }
   }
 }
 

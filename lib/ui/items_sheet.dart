@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../util/format.dart';
+import 'amount_privacy.dart';
 import 'action_sheet.dart';
 
 class ItemsSheet extends StatelessWidget {
@@ -13,6 +14,15 @@ class ItemsSheet extends StatelessWidget {
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
     final formattedTotal = total == null ? null : rupiahText(total!);
+    if (context.amountsHidden) {
+      return const EsokSheetPanel(
+        title: 'Rincian barang',
+        body: Padding(
+          padding: EdgeInsets.all(20),
+          child: Text('Nominal disembunyikan.'),
+        ),
+      );
+    }
     final lines = detail
         .split('\n')
         .map((line) => line.trim())

@@ -19,6 +19,7 @@ import 'chevron.dart';
 import 'data_page.dart';
 import 'glass_controls.dart';
 import 'manage_accounts.dart';
+import 'money_inbox_page.dart';
 import 'manage_categories.dart';
 import 'sound_page.dart';
 import 'tab_layout.dart';
@@ -32,12 +33,43 @@ class SettingsPage extends StatefulWidget {
   State<SettingsPage> createState() => _SettingsPageState();
 }
 
-class _SettingsPageState extends State<SettingsPage> {
+class _SettingsPageState extends State<SettingsPage>
+    with WidgetsBindingObserver {
+  bool? _notifications;
+  bool? _exact;
+
+  Future<void> _checkPermissions() async {
+    try {
+      final status = await TaskNotifier.instance.permissions();
+      if (!mounted) return;
+      setState(() {
+        _notifications = status.notifications;
+        _exact = status.exact;
+      });
+    } catch (_) {
+      // Settings can still open Android's permission page without a status.
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _checkPermissions();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
   static const _channel = MethodChannel('esok/settings');
   String _version = '—';
   DateTime? _lastBackup;
   bool _backupBusy = false;
   static const _leadOptions = {
+    5: '5 menit sebelum tenggat',
+    10: '10 menit sebelum tenggat',
+    15: '15 menit sebelum tenggat',
     30: '30 menit sebelum tenggat',
     60: '1 jam sebelum tenggat',
     180: '3 jam sebelum tenggat',
@@ -47,6 +79,8 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _checkPermissions();
     PackageInfo.fromPlatform().then((info) {
       if (!mounted) return;
       setState(() => _version = '${info.version} (${info.buildNumber})');
@@ -269,6 +303,23 @@ class _SettingsPageState extends State<SettingsPage> {
       _SettingsGroup(
         label: 'Pengingat',
         children: [
+          _SettingsRow(
+            title: 'Notifikasi agenda',
+            icon: CupertinoIcons.bell,
+            subtitle: switch (_notifications) {
+              true =>
+                'Diizinkan · Selesaikan atau tunda 10 menit dari notifikasi',
+              false => 'Nonaktif · Ketuk untuk mengizinkan notifikasi',
+              null => 'Periksa izin di Android',
+            },
+            onTap: () async {
+              try {
+                await _channel.invokeMethod<void>('openNotificationSettings');
+              } catch (_) {
+                if (mounted) _message('Setelan notifikasi tidak tersedia.');
+              }
+            },
+          ),
           _SettingsRow.toggle(
             title: 'Pengingat awal',
             icon: CupertinoIcons.bell,
@@ -285,7 +336,11 @@ class _SettingsPageState extends State<SettingsPage> {
           _SettingsRow(
             title: 'Alarm presisi',
             icon: CupertinoIcons.alarm,
-            subtitle: 'Izin Android untuk alarm tepat waktu',
+            subtitle: switch (_exact) {
+              true => 'Diizinkan oleh Android',
+              false => 'Belum diizinkan · Pengingat bisa terlambat',
+              null => 'Izin Android untuk alarm tepat waktu',
+            },
             onTap: _openExactAlarm,
           ),
           _SettingsRow(
@@ -310,9 +365,9 @@ class _SettingsPageState extends State<SettingsPage> {
             title: 'Pilihan suara',
             icon: CupertinoIcons.waveform,
             subtitle: 'Nada agenda, pengingat, dan saldo',
-            onTap: () => Navigator.of(
-              context,
-            ).push(EsokMotion.route<void>((_) => const SoundPage())),
+            onTap: () =>
+                Navigator.of(context)
+                    .push(EsokMotion.route<void>((_) => const SoundPage())),
           ),
         ],
       ),
@@ -323,9 +378,15 @@ class _SettingsPageState extends State<SettingsPage> {
             title: 'Dompet',
             icon: CupertinoIcons.creditcard,
             subtitle: 'Saldo tunai, rekening, dan dompet digital',
-            onTap: () => Navigator.of(context).push(
-              EsokMotion.route<void>((_) => const ManageAccountsPage()),
-            ),
+            onTap: () => Navigator.of(
+              context,
+            ).push(EsokMotion.route<void>((_) => const ManageAccountsPage())),
+          ),
+          _SettingsRow(
+            title: 'Notifikasi transaksi',
+            icon: CupertinoIcons.tray,
+            subtitle: 'Bank, dompet digital, dan Gmail',
+            onTap: () => MoneyInboxPage.open(context),
           ),
           _SettingsRow(
             title: 'Kategori',
@@ -345,9 +406,9 @@ class _SettingsPageState extends State<SettingsPage> {
           _SettingsRow(
             title: 'Ekspor & impor',
             icon: CupertinoIcons.arrow_up_arrow_down,
-            onTap: () => Navigator.of(
-              context,
-            ).push(EsokMotion.route<void>((_) => const DataPage())),
+            onTap: () =>
+                Navigator.of(context)
+                    .push(EsokMotion.route<void>((_) => const DataPage())),
           ),
           _SettingsRow(
             title: 'Cadangkan sekarang',
@@ -389,7 +450,7 @@ class _SettingsPageState extends State<SettingsPage> {
           _SettingsRow.toggle(
             title: 'Sembunyikan nominal',
             icon: CupertinoIcons.eye_slash,
-            subtitle: 'Berlaku di widget uang dan Laporan',
+            subtitle: 'Uang, Laporan, Tutup hari, dan widget. Nominal tetap terlihat saat mengedit.',
             value: settings.hideAmounts,
             onToggle: _toggleHideAmounts,
           ),
@@ -411,9 +472,8 @@ class _SettingsPageState extends State<SettingsPage> {
                 title: 'Pembaruan aplikasi',
                 icon: CupertinoIcons.arrow_down_circle,
                 subtitle: available ? 'Pembaruan tersedia' : 'Versi $_version',
-                onTap: () => Navigator.of(context).push(
-                  EsokMotion.route<void>((_) => const UpdatePage()),
-                ),
+                onTap: () => Navigator.of(context)
+                    .push(EsokMotion.route<void>((_) => const UpdatePage())),
               );
             },
           ),

@@ -31,6 +31,20 @@ class PatchNotesSheet extends StatelessWidget {
 
   static const _releases = [
     (
+      version: '0.1.0-preview.16',
+      date: '28 Des 2026',
+      notes: [
+        'Selesaikan agenda atau tunda 10 menit dari notifikasi utama. Cek izin dan pilih pengingat awal mulai 5 menit di Setelan.',
+        'Widget mendahulukan agenda yang belum selesai. Pindahkan beberapa agenda sekali jalan lewat Tutup hari.',
+        'Cari agenda, catatan, dan transaksi lewat Cari semua di Hari.',
+        'Gunakan Ketik cepat untuk mengisi draf transaksi. Dompet terakhir terpilih saat mencatat lagi.',
+        'Ketuk kartu untuk mengangkatnya, tahan untuk mengurutkan, atau renggangkan dua jari untuk membuka tumpukan.',
+        'Pilih sumber notifikasi transaksi untuk mencatat otomatis. Gmail dan transaksi meragukan masuk antrean pemeriksaan.',
+        'Sampai Gajian memperkirakan batas per hari setelah tagihan dan dana cadangan.',
+        'Sembunyikan nominal juga menyamarkan saldo per dompet, riwayat, pencarian, tagihan, dan Tutup hari.',
+      ],
+    ),
+    (
       version: '0.1.0-preview.15',
       date: '20 Nov 2026',
       notes: [

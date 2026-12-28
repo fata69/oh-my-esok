@@ -63,7 +63,7 @@ void main() {
 
       final currentRow = find.text('Belanja Januari');
       final olderRow = find.text('Pemindahan Desember');
-      final searchEntry = find.text('Cari transaksi');
+      final searchEntry = find.byTooltip('Cari transaksi');
       expect(currentRow.hitTestable(), findsOneWidget);
       expect(olderRow, findsNothing);
       expectLedgerState();
@@ -117,6 +117,56 @@ void main() {
       expectLedgerState();
     },
   );
+
+  testWidgets('privacy hides wallet, day, search and transaction amounts', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 880);
+    addTearDown(tester.view.reset);
+    final db = _SearchDatabase();
+    final store = MoneyStore(
+      CategoryDao(db),
+      AccountDao(db),
+      MoneyTransactionDao(db),
+    );
+    SharedPreferences.setMockInitialValues({'hide_amounts': true});
+    final settings = SettingsStore();
+    addTearDown(settings.dispose);
+    addTearDown(store.dispose);
+    await settings.init();
+    await store.init();
+    await store.setMonth(DateTime(2026, 1));
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider.value(value: settings),
+          ChangeNotifierProvider.value(value: store),
+        ],
+        child: MaterialApp(
+          theme: EsokTheme.light(),
+          home: const Scaffold(body: MoneyPage()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    void checkMasked() {
+      expect(find.text('••••••'), findsWidgets);
+      expect(
+        find.textContaining(RegExp(r'(75|65|25|10)\.000'), findRichText: true),
+        findsNothing,
+      );
+    }
+
+    expect(find.text('Belanja Januari'), findsOneWidget);
+    checkMasked();
+    await tester.tap(find.byTooltip('Cari transaksi'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(EditableText), 'Tunai');
+    await tester.pumpAndSettle();
+    expect(find.text('Pemindahan Desember'), findsOneWidget);
+    checkMasked();
+  });
 
   const importedTransactions = {
     'negative expense with an archived wallet and category': MoneyTransaction(
@@ -240,7 +290,7 @@ void main() {
       of: find.byType(MoneyPage),
       matching: find.byType(Scrollable),
     );
-    await tester.scrollUntilVisible(expense, 200, scrollable: list);
+    await tester.scrollUntilVisible(expense, 200, scrollable: list.first);
     expect(expense, findsOneWidget);
     expect(uncategorized, findsOneWidget);
     expect(store.totalBalance, total);
@@ -380,7 +430,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final entry = find.text('Cari transaksi');
+      final entry = find.byTooltip('Cari transaksi');
       final oldRow = find.text(original.note!);
       expect(oldRow, findsNothing);
       await tester.ensureVisible(entry);

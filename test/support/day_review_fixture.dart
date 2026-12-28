@@ -54,6 +54,22 @@ class MemoryTaskDao implements TaskDao {
   }
 
   @override
+  Future<List<String>> moveIncomplete(
+    Set<String> ids,
+    String from,
+    String to,
+  ) async {
+    final changed = <String>[];
+    for (final id in ids) {
+      if (rows[id]?.isRecurring == true) continue;
+      if (await rescheduleIncomplete(id: id, from: from, to: to) != null) {
+        changed.add(id);
+      }
+    }
+    return changed;
+  }
+
+  @override
   Future<Task?> rescheduleIncomplete({
     required String id,
     required String from,

@@ -65,6 +65,17 @@
             android:src="@drawable/agenda_widget_add" />
     </LinearLayout>
 
+    <ProgressBar
+        android:id="@+id/widget_completion"
+        style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="match_parent"
+        android:layout_height="3dp"
+        android:layout_marginEnd="4dp"
+        android:progressTint="@color/agenda_widget_ink"
+        android:progressBackgroundTint="@color/agenda_widget_line"
+        android:importantForAccessibility="no"
+        android:visibility="gone" />
+
     <ImageView
         android:layout_width="match_parent"
         android:layout_height="1dp"

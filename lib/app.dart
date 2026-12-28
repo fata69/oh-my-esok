@@ -11,6 +11,7 @@ import 'backup/auto_backup.dart';
 import 'backup/backup_recovery.dart';
 import 'backup/backup_service.dart';
 import 'notify/notifier.dart';
+import 'state/money_inbox.dart';
 import 'state/money_store.dart';
 import 'state/settings_store.dart';
 import 'state/task_store.dart';
@@ -172,16 +173,21 @@ class _BackupOnPauseState extends State<_BackupOnPause>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    MoneyInbox.instance.attach(context.read<MoneyStore>());
   }
 
   @override
   void dispose() {
+    MoneyInbox.instance.detach();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(MoneyInbox.instance.refresh());
+    }
     if (state == AppLifecycleState.paused &&
         !AutoBackup.recovery.blocksBackup) {
       unawaited(AutoBackup.runIfChanged());
@@ -277,6 +283,7 @@ class _RestoreGateState extends State<_RestoreGate> {
     );
     if (!mounted) return;
     if (restored == false) AutoBackup.recovery.startFresh();
+    unawaited(MoneyInbox.instance.refresh());
     if (restored == true && warnings.isNotEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(

@@ -74,6 +74,38 @@ void main() {
     expect(find.text('Pindahkan catatan?'), findsOneWidget);
   }
 
+  testWidgets(
+    'rollover confirms only checked tasks and leaves completed alone',
+    (tester) async {
+      final fixture = DayReviewFixture(
+        tasks: [
+          for (final id in ['A', 'B', 'C'])
+            DayReviewFixture.task(
+              id: id,
+              title: 'Agenda $id',
+              date: today(),
+              done: id == 'C',
+            ),
+        ],
+      );
+      addTearDown(fixture.store.dispose);
+      await openReview(tester, fixture);
+      await tester.tap(find.text('Pindahkan ke besok (2)'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Agenda B').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Pindahkan (1)'));
+      await tester.pumpAndSettle();
+      expect(
+        fixture.dao.rows['A']!.scheduledDate,
+        dateKey(today().add(const Duration(days: 1))),
+      );
+      expect(fixture.dao.rows['B']!.scheduledDate, dateKey(today()));
+      expect(fixture.dao.rows['C']!.isDone, isTrue);
+      expect(fixture.scheduled.single.id, 'A');
+    },
+  );
+
   testWidgets('finish leaves every note and cash flow unchanged', (
     tester,
   ) async {

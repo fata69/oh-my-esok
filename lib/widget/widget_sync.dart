@@ -22,6 +22,17 @@ class WidgetSync {
   static const _androidReminders = MethodChannel('esok/agenda-reminders');
   static Future<void> _pendingDrain = Future<void>.value();
 
+  static void onReminderCompletion(VoidCallback? listener) {
+    if (!Platform.isAndroid) return;
+    _androidReminders.setMethodCallHandler(
+      listener == null
+          ? null
+          : (call) async {
+              if (call.method == 'completionChanged') listener();
+            },
+    );
+  }
+
   static Future<void> push({bool reportErrors = false}) async {
     try {
       final db = await AppDatabase.open();

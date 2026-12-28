@@ -30,7 +30,14 @@ class DaySectionSwitch extends StatelessWidget {
 }
 
 class AgendaHeading extends StatelessWidget {
-  const AgendaHeading({super.key, this.progress, this.onCloseDay});
+  const AgendaHeading({
+    super.key,
+    this.progress,
+    this.onCloseDay,
+    this.upcoming = false,
+  });
+
+  final bool upcoming;
 
   final String? progress;
   final VoidCallback? onCloseDay;
@@ -43,11 +50,9 @@ class AgendaHeading extends StatelessWidget {
       child: Row(
         children: [
           Text(
-            'AGENDA',
-            style: Theme.of(context).textTheme.labelSmall?.copyWith(
-              color: colors.muted,
-              letterSpacing: 0.6,
-            ),
+            upcoming ? 'BERIKUTNYA' : 'AGENDA',
+            style: Theme.of(context).textTheme.labelSmall
+                ?.copyWith(color: colors.muted, letterSpacing: 0.6),
           ),
           const SizedBox(width: 10),
           if (progress case final label?)

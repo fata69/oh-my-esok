@@ -2,6 +2,9 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
 
+import 'package:provider/provider.dart';
+
+import '../state/settings_store.dart';
 import '../data/task.dart';
 import '../parse/quick_add.dart';
 import '../util/format.dart';
@@ -238,6 +241,20 @@ class _TaskEditorSheetState extends State<TaskEditorSheet> {
         ? parsed.date
         : _date;
     final effectiveTime = parsed.timeFound ? parsed.time : _time;
+    final settings = context.watch<SettingsStore?>();
+    final alarm = effectiveTime == null
+        ? null
+        : DateTime.tryParse('${dateKey(effectiveDate)} $effectiveTime');
+    final early = alarm != null && settings?.leadEnabled == true
+        ? alarm.subtract(Duration(minutes: settings!.leadMinutes))
+        : null;
+    final now = DateTime.now();
+    String alarmLabel(DateTime at) {
+      final clock = timeText(at.toIso8601String().substring(11, 16));
+      return dateKey(at) == dateKey(effectiveDate)
+          ? clock
+          : '${shortDateTitle(at)} pukul $clock';
+    }
 
     return Container(
       decoration: BoxDecoration(
@@ -307,15 +324,11 @@ class _TaskEditorSheetState extends State<TaskEditorSheet> {
               style: typography.titleMedium,
               decoration: _fieldDecoration(hint: 'Apa yang perlu dikerjakan?'),
             ),
-            if ((!_dateLocked && parsed.dateFound) || parsed.timeFound)
+            if (!_dateLocked && parsed.dateFound)
               Padding(
                 padding: const EdgeInsets.only(top: 8, left: 4),
                 child: Text(
-                  [
-                    if (!_dateLocked && parsed.dateFound)
-                      positionLabel(parsed.date),
-                    if (parsed.timeFound) timeText(parsed.time),
-                  ].join(' · '),
+                  positionLabel(parsed.date),
                   style: TextStyle(fontSize: 12, color: EsokColors.accent),
                 ),
               ),
@@ -356,6 +369,32 @@ class _TaskEditorSheetState extends State<TaskEditorSheet> {
                 ),
               ],
             ),
+            if (alarm != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 10, left: 4),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.notifications_none_rounded,
+                      size: 18,
+                      color: colors.muted,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        !alarm.isAfter(now)
+                            ? 'Jam ini sudah lewat. Tidak ada pengingat untuk tanggal ini.'
+                            : early != null && early.isAfter(now)
+                            ? 'Pengingat ${alarmLabel(early)} dan ${timeText(effectiveTime!)}'
+                            : 'Pengingat pukul ${timeText(effectiveTime!)}',
+                        style: typography.bodySmall?.copyWith(
+                          color: colors.muted,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             if (_canChangeRepeat) ...[
               const SizedBox(height: 10),
               _RepeatField(

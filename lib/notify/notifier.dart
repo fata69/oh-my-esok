@@ -118,6 +118,17 @@ class TaskNotifier {
     );
   }
 
+  Future<({bool? notifications, bool? exact})> permissions() async {
+    final android = _plugin
+        .resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin
+        >();
+    return (
+      notifications: await android?.areNotificationsEnabled(),
+      exact: await android?.canScheduleExactNotifications(),
+    );
+  }
+
   Future<void> requestPermissions() async {
     await init();
     final android = _plugin

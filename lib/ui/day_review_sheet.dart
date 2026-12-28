@@ -9,6 +9,7 @@ import '../state/day_review.dart';
 import '../state/money_store.dart';
 import '../state/payday_projection.dart';
 import '../util/format.dart';
+import 'amount_privacy.dart';
 import 'motion.dart';
 
 Future<void> showDayReviewSheet(
@@ -61,7 +62,7 @@ class _DayReviewSheetState extends State<DayReviewSheet>
   bool _prompting = false;
   bool _reloadOnReturn = false;
   String? _notice;
-  String? _pendingSyncId;
+  List<String>? _pendingSyncIds;
   Set<DayReviewIssue> _issues = const {};
 
   bool get _locked => _busy || _prompting;
@@ -158,8 +159,90 @@ class _DayReviewSheetState extends State<DayReviewSheet>
 
   String _dateLabel(DateTime date) => '${dateTitle(date)} ${date.year}';
 
+  Future<void> _rollover(List<Task> tasks) async {
+    if (_locked || _pendingSyncIds != null) return;
+    final now = today();
+    final past = widget.date.isBefore(now);
+    final target = past
+        ? now
+        : DateTime(widget.date.year, widget.date.month, widget.date.day + 1);
+    final selected = tasks.map((t) => t.id).toSet();
+    setState(() => _prompting = true);
+    try {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => StatefulBuilder(
+          builder: (context, update) => AlertDialog(
+            title: Text('Pindahkan ke ${_dateLabel(target)}?'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    past
+                        ? 'Jam tetap. Pengingat yang sudah lewat tidak akan berbunyi.'
+                        : 'Jam dan pengingat tetap sama.',
+                  ),
+                  for (final t in tasks)
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(t.title),
+                      subtitle: t.scheduledTime == null
+                          ? null
+                          : Text(timeText(t.scheduledTime!)),
+                      value: selected.contains(t.id),
+                      onChanged: (checked) => update(() {
+                        if (checked == true) {
+                          selected.add(t.id);
+                        } else {
+                          selected.remove(t.id);
+                        }
+                      }),
+                    ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialog, false),
+                child: const Text('Batal'),
+              ),
+              FilledButton(
+                onPressed: selected.isEmpty
+                    ? null
+                    : () => Navigator.pop(dialog, true),
+                child: Text('Pindahkan (${selected.length})'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (ok != true || !mounted) return;
+      setState(() => _busy = true);
+      final result = await widget.service.rollover(
+        selected,
+        widget.date,
+        target,
+      );
+      if (!mounted) return;
+      setState(() {
+        _issues = result.issues;
+        _pendingSyncIds = _issues.isEmpty ? null : result.moved;
+        _notice =
+            '${result.moved.length} dari ${selected.length} agenda dipindahkan ke ${_dateLabel(target)}.';
+        _future = widget.service.load(widget.date);
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(() => _notice = 'Agenda belum dipindahkan. Coba lagi.');
+      }
+    } finally {
+      _finishAction();
+    }
+  }
+
   Future<void> _reschedule(Task task) async {
-    if (_locked || _pendingSyncId != null) return;
+    if (_locked || _pendingSyncIds != null) return;
     setState(() => _prompting = true);
     try {
       final now = today();
@@ -236,7 +319,7 @@ class _DayReviewSheetState extends State<DayReviewSheet>
       if (!mounted) return;
       setState(() {
         _issues = result.issues;
-        _pendingSyncId = result.moved && _issues.isNotEmpty ? task.id : null;
+        _pendingSyncIds = result.moved && _issues.isNotEmpty ? [task.id] : null;
         _notice = result.moved
             ? 'Dipindahkan ke ${_dateLabel(picked)}.'
             : 'Catatan sudah berubah. Tidak dipindahkan.';
@@ -252,15 +335,15 @@ class _DayReviewSheetState extends State<DayReviewSheet>
   }
 
   Future<void> _retrySync() async {
-    final id = _pendingSyncId;
+    final id = _pendingSyncIds;
     if (_locked || id == null) return;
     setState(() => _busy = true);
     try {
-      final issues = await widget.service.synchronize(id);
+      final issues = await widget.service.synchronizeAll(id);
       if (!mounted) return;
       setState(() {
         _issues = issues;
-        _pendingSyncId = issues.isEmpty ? null : id;
+        _pendingSyncIds = issues.isEmpty ? null : id;
         _notice = issues.isEmpty
             ? 'Pembaruan selesai.'
             : 'Tanggal sudah tersimpan.';
@@ -272,7 +355,17 @@ class _DayReviewSheetState extends State<DayReviewSheet>
   }
 
   Widget _buildReview(DayReview review) {
-    final incomplete = review.incompleteTasks;
+    final incomplete = review.incompleteTasks
+      ..sort(
+        (a, b) =>
+            (a.scheduledTime ?? '24:00').compareTo(b.scheduledTime ?? '24:00'),
+      );
+    final movable = incomplete.where((t) => !t.isRecurring).toList();
+    final targetLabel = widget.date.isBefore(today())
+        ? 'hari ini'
+        : widget.date == today()
+        ? 'besok'
+        : _dateLabel(widget.date.add(const Duration(days: 1)));
     final typography = Theme.of(context).textTheme;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -295,6 +388,14 @@ class _DayReviewSheetState extends State<DayReviewSheet>
           style: Theme.of(context).textTheme.titleMedium,
         ),
         const SizedBox(height: 8),
+        if (movable.isNotEmpty)
+          TextButton.icon(
+            icon: const Icon(Icons.low_priority_rounded),
+            label: Text('Pindahkan ke $targetLabel (${movable.length})'),
+            onPressed: _locked || _pendingSyncIds != null
+                ? null
+                : () => _rollover(movable),
+          ),
         if (incomplete.isEmpty)
           Text(
             review.tasks.isEmpty
@@ -313,14 +414,19 @@ class _DayReviewSheetState extends State<DayReviewSheet>
                     padding: const EdgeInsets.only(top: 4),
                     child: Text('Pukul ${timeText(task.scheduledTime)}'),
                   ),
-                TextButton.icon(
-                  onPressed: _locked || _pendingSyncId != null
-                      ? null
-                      : () => _reschedule(task),
-                  style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
-                  icon: const Icon(Icons.event_outlined, size: 18),
-                  label: const Text('Jadwalkan ulang'),
-                ),
+                if (task.isRecurring)
+                  const Text('Berulang · Ubah jadwal dari Agenda')
+                else
+                  TextButton.icon(
+                    onPressed: _locked || _pendingSyncIds != null
+                        ? null
+                        : () => _reschedule(task),
+                    style: TextButton.styleFrom(
+                      minimumSize: const Size(48, 48),
+                    ),
+                    icon: const Icon(Icons.event_outlined, size: 18),
+                    label: const Text('Jadwalkan ulang'),
+                  ),
               ],
             ),
           ),
@@ -391,7 +497,7 @@ class _DayReviewSheetState extends State<DayReviewSheet>
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(messages.join(' ')),
-            if (_pendingSyncId != null)
+            if (_pendingSyncIds != null)
               TextButton(
                 onPressed: _locked ? null : _retrySync,
                 style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
@@ -541,7 +647,7 @@ class _UpcomingBills extends StatelessWidget {
             title: Text(item.bill.name),
             subtitle: Text(
               '${dateTitle(DateTime.parse(item.dueDate))} · '
-              '${rupiahText(item.bill.amount)}',
+              '${context.money(item.bill.amount)}',
             ),
             onTap: locked ? null : onOpenPayday,
             trailing: const Icon(Icons.chevron_right_rounded),
@@ -576,7 +682,9 @@ class _MoneyLine extends StatelessWidget {
       children: [
         Text(label),
         Text(
-          '$sign${rupiahText(amount.abs())}',
+          context.amountsHidden
+              ? context.maskedAmount
+              : '$sign${rupiahText(amount.abs())}',
           style: Theme.of(context).textTheme.bodyLarge,
         ),
       ],

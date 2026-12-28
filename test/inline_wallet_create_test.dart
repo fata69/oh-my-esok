@@ -23,6 +23,60 @@ void main() {
     await initializeDateFormatting('id_ID');
   });
 
+  testWidgets('quick entry previews and populates a draft without saving', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    SharedPreferences.setMockInitialValues({'last_wallet': 'bank'});
+    final db = _MemoryLedgerDb();
+    db.accounts.add(
+      const Account(
+        id: 'bank',
+        name: 'BCA',
+        type: 'bank',
+        sortOrder: 1,
+        archived: false,
+        createdAt: 1,
+      ),
+    );
+    final money = MoneyStore(
+      CategoryDao(db),
+      AccountDao(db),
+      MoneyTransactionDao(db),
+    );
+    final settings = SettingsStore();
+    addTearDown(money.dispose);
+    addTearDown(settings.dispose);
+    await money.init();
+    await settings.init();
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider.value(value: money),
+          ChangeNotifierProvider.value(value: settings),
+        ],
+        child: MaterialApp(
+          theme: EsokTheme.light(),
+          home: const TxEditorPage(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('BCA'), findsOneWidget);
+    await tester.tap(find.text('Ketik cepat'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(EditableText).last, 'makan 25k cash');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('25.000'), findsOneWidget);
+    await tester.tap(find.text('Tinjau transaksi'));
+    await tester.pumpAndSettle();
+    expect(find.text('Tunai'), findsOneWidget);
+    expect(find.text('Rp 25.000'), findsOneWidget);
+    expect(db.transactions, isEmpty);
+  });
+
   testWidgets(
     'Catat transaksi can create a new wallet inline and auto-select it',
     (tester) async {

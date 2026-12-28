@@ -13,6 +13,7 @@ import '../data/database.dart';
 import '../data/money_transaction_dao.dart';
 import '../data/task_dao.dart';
 import '../notify/notifier.dart';
+import '../state/money_inbox.dart';
 import '../state/money_store.dart';
 import '../state/task_store.dart';
 import '../widget/widget_sync.dart';
@@ -109,6 +110,7 @@ class _DataPageState extends State<DataPage> {
       setState(() => _busy = true);
       final taskStore = context.read<TaskStore>();
       final moneyStore = context.read<MoneyStore>();
+      await MoneyInbox.instance.clear();
       await BackupService.replaceAll(data);
       await WidgetSync.drainPendingToggles(taskStore);
       await AutoBackup.runIfChanged(force: true);
@@ -160,6 +162,7 @@ class _DataPageState extends State<DataPage> {
     if (confirmed != true || !mounted) return;
     setState(() => _busy = true);
     try {
+      await MoneyInbox.instance.clear();
       await BackupService.clearAll();
       await AutoBackup.runIfChanged(force: true);
       await TaskNotifier.instance.cancelAll();

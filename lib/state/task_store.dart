@@ -106,6 +106,9 @@ class TaskStore extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<List<Task>> searchableAgenda() async =>
+      TaskDao.searchable(await _dao.all(), today());
+
   Future<Task?> taskById(String id) => _dao.byId(id);
 
   NoteDao get _noteStorage =>
@@ -213,6 +216,17 @@ class TaskStore extends ChangeNotifier {
   /// Return the committed row before refreshing caches or platform effects.
   /// A later refresh failure must not be reported as a failed database write.
   /// The review service refreshes this store without changing selectedDate.
+  Future<List<String>> moveIncomplete(
+    Set<String> ids,
+    DateTime from,
+    DateTime to,
+  ) {
+    if (dateKey(from) == dateKey(to)) {
+      throw ArgumentError('Tanggal tujuan harus berbeda.');
+    }
+    return _dao.moveIncomplete(ids, dateKey(from), dateKey(to));
+  }
+
   Future<Task?> rescheduleIncomplete({
     required String id,
     required DateTime from,

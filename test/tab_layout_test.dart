@@ -70,6 +70,7 @@ void main() {
   Future<SettingsStore> launch(
     WidgetTester tester, {
     int notes = 0,
+    List<Task> agenda = const [],
     int categoryCount = 0,
     bool noteStorage = false,
     bool preview = false,
@@ -99,6 +100,7 @@ void main() {
     );
     final settings = SettingsStore();
     final taskDao = MemoryTaskDao([
+      ...agenda,
       for (var i = 0; i < notes; i++)
         Task(
           id: 'task-$i',
@@ -142,9 +144,84 @@ void main() {
   }
 
   Future<void> select(WidgetTester tester, String label) async {
-    await tester.tap(find.bySemanticsLabel(label).hitTestable());
+    await tester.tap(
+      find
+          .descendant(
+            of: find.byKey(const ValueKey('floating-navigation')),
+            matching: find.bySemanticsLabel(label),
+          )
+          .hitTestable(),
+    );
     await tester.pumpAndSettle();
   }
+
+  testWidgets(
+    'active reminders lead the day and completed items can be reopened',
+    (tester) async {
+      final now = today();
+      Task item(String title, String time, {bool done = false, int day = 0}) =>
+          Task(
+            id: title,
+            title: title,
+            scheduledDate: dateKey(now.add(Duration(days: day))),
+            scheduledTime: time,
+            isDone: done,
+            createdAt: 0,
+          );
+      await launch(
+        tester,
+        agenda: [
+          item('Sarapan', '06:30', done: true),
+          item('Rapat', '13:00'),
+          item('Ambil paket', '10:00'),
+          item('Kemarin', '08:00', day: -1),
+        ],
+      );
+      final fold = find.byKey(const ValueKey('agenda-completed'));
+      double y(String text) => tester.getTopLeft(find.text(text)).dy;
+      expect(find.text('1 dari 3 selesai'), findsOneWidget);
+      expect(find.text('Sarapan'), findsNothing);
+      expect(y('Ambil paket'), lessThan(y('Rapat')));
+      expect(y('Rapat'), lessThan(y('1 agenda kemarin belum selesai')));
+      await tester.tap(fold);
+      await tester.pumpAndSettle();
+      expect(y('Sarapan'), greaterThan(y('Rapat')));
+      await tester.tapAt(
+        tester.getTopLeft(find.byKey(const ValueKey('Sarapan'))) +
+            const Offset(24, 28),
+      );
+      await tester.pumpAndSettle();
+      expect(y('Sarapan'), lessThan(y('Ambil paket')));
+      expect(fold, findsNothing);
+    },
+  );
+
+  testWidgets(
+    'transaction search stays in reach above the floating navigation',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(360, 660);
+      addTearDown(tester.view.reset);
+      await launch(tester, preview: true);
+      await select(tester, 'Uang');
+      final search = find.byTooltip('Cari transaksi').hitTestable();
+      final initial = tester.getRect(search);
+      expect(
+        initial.bottom,
+        lessThan(
+          tester
+              .getTopLeft(find.byKey(const ValueKey('floating-navigation')))
+              .dy,
+        ),
+      );
+      await tester.drag(find.byType(ListView).first, const Offset(0, -360));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(search), initial);
+      await tester.tap(search);
+      await tester.pumpAndSettle();
+      expect(find.byType(EditableText), findsOneWidget);
+    },
+  );
 
   testWidgets('cold start matches Hari layout and can retry startup', (
     tester,
@@ -301,8 +378,20 @@ void main() {
       final row = find.text('Pengeluaran terakhir');
       expect(tester.widget<Text>(month).style?.color, ink);
       expect(tester.widget<Text>(label).style?.color, muted);
-      expect(tester.widget<Text>(row).style?.color, ink);
       expect(Scaffold.of(tester.element(label)).widget.backgroundColor, canvas);
+      final ledger = find
+          .descendant(
+            of: page,
+            matching: find.byWidgetPredicate(
+              (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+            ),
+          )
+          .first;
+      await tester.scrollUntilVisible(row, 180, scrollable: ledger);
+      await tester.pumpAndSettle();
+      expect(tester.widget<Text>(row).style?.color, ink);
+      tester.state<ScrollableState>(ledger).position.jumpTo(0);
+      await tester.pumpAndSettle();
     }
 
     const dark = (Color(0xFF000000), Color(0xFFF5F5F7), Color(0xFF98989F));
@@ -314,7 +403,8 @@ void main() {
       ('Ikut sistem', dark),
     ]) {
       await select(tester, 'Setelan');
-      await select(tester, mode);
+      await tester.tap(find.bySemanticsLabel(mode).hitTestable());
+      await tester.pumpAndSettle();
       expect(tester.widget<Text>(find.text('Tema')).style?.color, expected.$2);
       await verifyLedger(expected.$1, expected.$2, expected.$3);
     }
@@ -860,7 +950,14 @@ void main() {
       await settings.setThemeMode(mode);
       await select(tester, 'Laporan');
       for (final (tab, name) in [('Uang', 'show'), ('Laporan', 'hide')]) {
-        await tester.tap(find.bySemanticsLabel(tab).hitTestable());
+        await tester.tap(
+          find
+              .descendant(
+                of: find.byKey(const ValueKey('floating-navigation')),
+                matching: find.bySemanticsLabel(tab),
+              )
+              .hitTestable(),
+        );
         await tester.pump();
         for (var frame = 0; frame < 15; frame++) {
           if (frame > 0) await tester.pump(const Duration(milliseconds: 33));
@@ -882,6 +979,8 @@ void main() {
         await tester.pumpAndSettle();
       }
     }
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
   }, skip: !makePreviews);
 
   testWidgets('render the glass dock on production Hari, Uang and Laporan', (

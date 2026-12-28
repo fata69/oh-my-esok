@@ -14,6 +14,7 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    private var moneyInbox: MoneyInboxBridge? = null
     private var receiptInbox: ReceiptInboxBridge? = null
     private var agendaReminders: AgendaReminderBridge? = null
 
@@ -31,6 +32,7 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
+        moneyInbox = MoneyInboxBridge(this, flutterEngine.dartExecutor.binaryMessenger)
         UpdateBridge(this, flutterEngine.dartExecutor.binaryMessenger)
         receiptInbox = ReceiptInboxBridge(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
         agendaReminders = AgendaReminderBridge(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
@@ -40,6 +42,20 @@ class MainActivity : FlutterActivity() {
             "esok/settings",
         ).setMethodCallHandler { call, result ->
             when (call.method) {
+                "openNotificationSettings" -> {
+                    try {
+                        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                        } else {
+                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+                        }
+                        startActivity(intent)
+                        result.success(null)
+                    } catch (error: Exception) {
+                        result.error("unavailable", error.message, null)
+                    }
+                }
                 "openBatterySettings" -> {
                     try {
                         val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -126,6 +142,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        moneyInbox?.dispose()
+        moneyInbox = null
         receiptInbox?.dispose()
         receiptInbox = null
         agendaReminders?.dispose()

@@ -6,6 +6,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../ai/gemini_model_catalog.dart';
 import '../util/sound_library.dart';
 
+enum WalletLayout { stack, carousel, list }
+
 enum NoteSort {
   edited('Terakhir diedit'),
   newest('Terbaru dibuat'),
@@ -42,6 +44,52 @@ class SettingsStore extends ChangeNotifier {
   bool _leadEnabled = true;
   int _leadMinutes = 60;
   bool _hideAmounts = false;
+  final _walletArt = <String, String>{};
+  String? walletArt(String id) => _walletArt[id];
+  WalletLayout _walletLayout = WalletLayout.stack;
+  WalletLayout get walletLayout => _walletLayout;
+
+  Future<void> setWalletLayout(WalletLayout layout) async {
+    _walletLayout = layout;
+    notifyListeners();
+    await (await SharedPreferences.getInstance()).setString(
+      'wallet_layout',
+      layout.name,
+    );
+  }
+
+  Future<void> setWalletArt(String id, String? value) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (value == null) {
+      _walletArt.remove(id);
+      await prefs.remove('wallet_art_$id');
+    } else {
+      _walletArt[id] = value;
+      await prefs.setString('wallet_art_$id', value);
+    }
+    notifyListeners();
+  }
+
+  String? _lastWallet;
+  String? get lastWallet => _lastWallet;
+  final _reserves = <String, int>{};
+  int reserveFor(String id) => _reserves[id] ?? 0;
+
+  Future<void> rememberWallet(String id) async {
+    _lastWallet = id;
+    await (await SharedPreferences.getInstance()).setString('last_wallet', id);
+  }
+
+  Future<void> setReserve(String id, int amount) async {
+    if (amount < 0) throw ArgumentError.value(amount);
+    final prefs = await SharedPreferences.getInstance();
+    if (!await prefs.setInt('reserve_$id', amount)) {
+      throw StateError('Gagal menyimpan dana cadangan.');
+    }
+    _reserves[id] = amount;
+    notifyListeners();
+  }
+
   bool _soundEnabled = true;
   String _soundUpId = SoundLibrary.builtIn[0].id;
   String _soundDownId = SoundLibrary.builtIn[3].id;
@@ -120,6 +168,24 @@ class SettingsStore extends ChangeNotifier {
     }
     _leadEnabled = prefs.getBool(_leadEnabledKey) ?? true;
     _leadMinutes = prefs.getInt(_leadMinutesKey) ?? 60;
+    _lastWallet = prefs.getString('last_wallet');
+    _walletLayout =
+        WalletLayout.values
+            .where((mode) => mode.name == prefs.getString('wallet_layout'))
+            .firstOrNull ??
+        switch (prefs.getBool('show_cards')) {
+          true => WalletLayout.carousel,
+          false => WalletLayout.list,
+          null => WalletLayout.stack,
+        };
+    for (final k in prefs.getKeys().where(
+      (key) => key.startsWith('wallet_art_'),
+    )) {
+      _walletArt[k.substring('wallet_art_'.length)] = prefs.getString(k) ?? '';
+    }
+    for (final key in prefs.getKeys().where((k) => k.startsWith('reserve_'))) {
+      _reserves[key.substring('reserve_'.length)] = prefs.getInt(key) ?? 0;
+    }
     _hideAmounts = prefs.getBool(_hideAmountsKey) ?? false;
     _soundEnabled = prefs.getBool(_soundEnabledKey) ?? true;
     _soundUpId = prefs.getString(_soundUpKey) ?? _soundUpId;

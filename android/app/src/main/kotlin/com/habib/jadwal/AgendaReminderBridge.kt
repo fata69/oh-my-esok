@@ -25,6 +25,9 @@ import java.time.ZoneId
 /** App and widget share the same Android alarm identities and delivery guard. */
 internal object AgendaReminders {
     private const val ALARM = "io.github.fata69.ohmyesok.AGENDA_REMINDER"
+    private const val SNOOZE = "io.github.fata69.ohmyesok.SNOOZE"
+    private const val COMPLETE = "io.github.fata69.ohmyesok.COMPLETE"
+    private const val DEFERRED = 3
     private const val PREFS = "esok_agenda_reminders"
     private const val PLAN = "plan"
     private const val TAG_PREFIX = "agenda:"
@@ -35,6 +38,13 @@ internal object AgendaReminders {
     private fun plan(context: Context) = readObject(
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(PLAN, null),
     )
+
+    fun snoozes(context: Context): Map<String, Long> {
+        val now = System.currentTimeMillis()
+        return reminders(plan(context)).filter { (_, record) ->
+            record.optInt("slot") == DEFERRED && record.optLong("when") > now
+        }.associate { (_, record) -> record.getString("taskId") to record.getLong("when") }
+    }
 
     private fun save(context: Context, plan: JSONObject) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -84,11 +94,12 @@ internal object AgendaReminders {
         val notifications = context.getSystemService(NotificationManager::class.java)
         notifications.cancel("$TAG_PREFIX$taskId", 1)
         notifications.cancel("$TAG_PREFIX$taskId", 2)
+        notifications.cancel("$TAG_PREFIX$taskId", DEFERRED)
     }
 
     fun cancelTask(context: Context, taskId: String) {
         val plan = plan(context)
-        for (slot in 1..2) {
+        for (slot in 1..DEFERRED) {
             val key = alarmKey(taskId, slot)
             plan.remove(key)
             disarm(context, key)
@@ -105,11 +116,21 @@ internal object AgendaReminders {
             val slot = row["slot"] as? Int ?: continue
             next.put(alarmKey(taskId, slot), JSONObject(row))
         }
+        // Flutter rebuilds future calendar alarms on resume. A user snooze
+        // is relative to their tap, even when the original alarm is past.
+        val toggles = WidgetAgendaToggles.read(context)
+        reminders(previous).forEach { (key, record) ->
+            if (record.optInt("slot") == DEFERRED && record.optLong("when") > System.currentTimeMillis()) {
+                val id = record.getString("taskId")
+                if (canDeliver(context, id, record.getString("day"), record.getString("time"), toggles.done(id))) {
+                    next.put(key, record)
+                }
+            }
+        }
         save(context, next)
         reminders(previous).forEach { (key, _) ->
             if (!next.has(key)) disarm(context, key)
         }
-        val toggles = WidgetAgendaToggles.read(context)
         reminders(next).forEach { (key, record) ->
             val taskId = record.getString("taskId")
             if (toggles.done(taskId) ?: record.optBoolean("done")) {
@@ -123,7 +144,7 @@ internal object AgendaReminders {
 
     fun updateTask(context: Context, taskId: String, done: Boolean, rows: List<*>) {
         val plan = plan(context)
-        for (slot in 1..2) {
+        for (slot in 1..DEFERRED) {
             val key = alarmKey(taskId, slot)
             plan.remove(key)
             disarm(context, key)
@@ -133,13 +154,14 @@ internal object AgendaReminders {
             plan.put(alarmKey(taskId, slot), JSONObject(row))
         }
         save(context, plan)
+        hide(context, taskId)
         applyToggle(context, taskId, WidgetAgendaToggles.read(context).done(taskId) ?: done)
     }
 
     fun applyToggle(context: Context, taskId: String, done: Boolean) {
         val plan = plan(context)
         var changed = false
-        for (slot in 1..2) {
+        for (slot in 1..DEFERRED) {
             val key = alarmKey(taskId, slot)
             val record = plan.optJSONObject(key)
             if (record != null && record.optBoolean("done") != done) {
@@ -147,6 +169,10 @@ internal object AgendaReminders {
                 changed = true
             }
             if (done) {
+                if (slot == DEFERRED && record != null) {
+                    plan.remove(key)
+                    changed = true
+                }
                 disarm(context, key)
             } else {
                 record?.let { arm(context, key, it) }
@@ -174,7 +200,48 @@ internal object AgendaReminders {
         }
     }
 
+    private fun actionIntent(context: Context, record: JSONObject, command: String): PendingIntent {
+        val intent = Intent(context, AgendaReminderReceiver::class.java).apply {
+            action = command
+            data = Uri.Builder().scheme("esok-reminder").authority("action")
+                .appendPath(record.getString("taskId")).appendPath(record.getString("slot")).build()
+            putExtra("record", record.toString())
+        }
+        return PendingIntent.getBroadcast(context, 0, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    }
+
+    private fun handleAction(context: Context, intent: Intent) {
+        val record = JSONObject(intent.getStringExtra("record") ?: return)
+        val id = record.getString("taskId")
+        val pending = WidgetAgendaToggles.read(context)
+        val notifications = context.getSystemService(NotificationManager::class.java)
+        val slot = record.getInt("slot")
+        if (!canDeliver(context, id, record.getString("day"), record.getString("time"), pending.done(id))) {
+            notifications.cancel("$TAG_PREFIX$id", slot)
+            return
+        }
+        if (intent.action == COMPLETE) {
+            pending.put(id, true)
+            pending.save()
+            applyToggle(context, id, true)
+            TaskWidgetProvider.refreshAll(context)
+            AgendaReminderBridge.notifyCompletion()
+        } else if (slot != 2) {
+            val key = alarmKey(id, DEFERRED)
+            val plan = plan(context)
+            record.put("when", System.currentTimeMillis() + 10 * 60_000L)
+                .put("slot", DEFERRED).put("done", false)
+            plan.put(key, record)
+            arm(context, key, record)
+            save(context, plan)
+            notifications.cancel("$TAG_PREFIX$id", slot)
+            TaskWidgetProvider.refreshAll(context)
+        }
+    }
+
     fun deliver(context: Context, intent: Intent) {
+        if (intent.action == COMPLETE || intent.action == SNOOZE) return handleAction(context, intent)
         if (intent.action != ALARM) return
         val key = intent.getStringExtra(KEY) ?: return
         val plan = plan(context)
@@ -190,7 +257,8 @@ internal object AgendaReminders {
 
         val slot = record.getInt("slot")
         val title = record.getString("title")
-        val body = record.getString("body")
+        val body = if (slot == DEFERRED) "Ditunda · " + record.getString("body") else record.getString("body")
+        if (slot == 1) context.getSystemService(NotificationManager::class.java).cancel("$TAG_PREFIX$taskId", 2)
         val openTask = PendingIntent.getActivity(
             context,
             0,
@@ -209,11 +277,16 @@ internal object AgendaReminders {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setContentIntent(openTask)
             .setAutoCancel(true)
+            .addAction(0, "Selesai", actionIntent(context, record, COMPLETE))
+        if (slot != 2) {
+            builder.addAction(0, "Tunda 10 menit", actionIntent(context, record, SNOOZE))
+        }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
             builder.setSound(Uri.parse("android.resource://${context.packageName}/raw/${record.getString("sound")}"))
         }
         context.getSystemService(NotificationManager::class.java)
             .notify("$TAG_PREFIX$taskId", slot, builder.build())
+        if (slot == DEFERRED) TaskWidgetProvider.refreshAll(context)
     }
 
     /** The old Flutter receiver is gone. Preserve valid cached alarms on OTA
@@ -332,7 +405,17 @@ class AgendaReminderReceiver : BroadcastReceiver() {
 internal class AgendaReminderBridge(context: Context, messenger: BinaryMessenger) {
     private val channel = MethodChannel(messenger, "esok/agenda-reminders")
 
+    companion object {
+        // The persisted toggle is authoritative even with no Flutter engine.
+        private var active: java.lang.ref.WeakReference<MethodChannel>? = null
+
+        fun notifyCompletion() {
+            active?.get()?.invokeMethod("completionChanged", null)
+        }
+    }
+
     init {
+        active = java.lang.ref.WeakReference(channel)
         channel.setMethodCallHandler { call, result ->
             try {
                 when (call.method) {
@@ -363,7 +446,10 @@ internal class AgendaReminderBridge(context: Context, messenger: BinaryMessenger
         }
     }
 
-    fun dispose() = channel.setMethodCallHandler(null)
+    fun dispose() {
+        if (active?.get() === channel) active = null
+        channel.setMethodCallHandler(null)
+    }
 }
 
 internal fun readObject(raw: String?) = try {

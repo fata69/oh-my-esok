@@ -20,6 +20,18 @@ class PaydayProjection {
   final List<ProjectedBill> items;
   final ({String date, int balance})? firstShort;
 
+  /// Count calendar days through the day before payday, including today.
+  ({int days, int amount})? dailyAllowance(String today, {int reserve = 0}) {
+    final end = payday;
+    if (end == null) return null;
+    final days = DateTime.parse('${end}T00:00:00Z')
+        .difference(DateTime.parse('${today}T00:00:00Z'))
+        .inDays;
+    if (days <= 0) return null;
+    final available = remaining - reserve;
+    return (days: days, amount: available > 0 ? available ~/ days : 0);
+  }
+
   factory PaydayProjection.build(
     PaydayPlan plan, {
     required String today,

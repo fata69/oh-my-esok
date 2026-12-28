@@ -19,6 +19,8 @@ import es.antonborri.home_widget.HomeWidgetLaunchIntent
 import es.antonborri.home_widget.HomeWidgetPlugin
 import org.json.JSONException
 import org.json.JSONObject
+import java.time.Instant
+import java.time.ZoneId
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
@@ -66,12 +68,24 @@ class TaskWidgetProvider : AppWidgetProvider() {
 
         internal fun agenda(context: Context): Agenda {
             val data = HomeWidgetPlugin.getData(context)
-            return agendaFromSnapshot(
+            val agenda = agendaFromSnapshot(
                 data.getString("tasks_json", "{}").orEmpty(),
                 LocalDate.now(),
                 data.getString("pending_toggles", "{}").orEmpty(),
             )
+            val snoozes = AgendaReminders.snoozes(context)
+            for (item in agenda.tasks) {
+                if (item.optBoolean("done")) continue
+                val until = snoozes[item.optString("id")] ?: continue
+                val local = Instant.ofEpochMilli(until).atZone(ZoneId.systemDefault())
+                item.put("snooze", local.format(DateTimeFormatter.ofPattern("HH.mm")))
+            }
+            return agenda
         }
+
+        internal fun clockLabel(item: JSONObject): String =
+            if (item.has("snooze")) "Tunda · " + item.getString("snooze")
+            else item.optString("time").replace(':', '.')
 
         internal fun agendaFromSnapshot(
             raw: String,
@@ -114,7 +128,7 @@ class TaskWidgetProvider : AppWidgetProvider() {
                     // drained to SQLite. Keep displaying the pending choice.
                     (pending.opt(item.optString("id")) as? Boolean)?.let { item.put("done", it) }
                 }
-                .sortedWith(compareBy({ it.optString("time").isBlank() }, { it.optString("time") }))
+                .sortedWith(compareBy({ it.optBoolean("done") }, { it.optString("time").isBlank() }, { it.optString("time") }))
         }
 
         private fun isTall(options: Bundle) =
@@ -156,7 +170,7 @@ class TaskWidgetProvider : AppWidgetProvider() {
 
         internal fun taskDescription(context: Context, item: JSONObject): String {
             val title = item.optString("title")
-            val time = item.optString("time").replace(':', '.')
+            val time = clockLabel(item)
             val action = if (item.optBoolean("done")) R.string.widget_uncheck_task else R.string.widget_check_task
             return withTime(context, context.getString(action, title), time)
         }
@@ -212,6 +226,8 @@ class TaskWidgetProvider : AppWidgetProvider() {
             }
             views.setTextViewText(R.id.widget_label, context.getText(title))
             views.setTextViewText(R.id.widget_counter, description)
+            views.setViewVisibility(R.id.widget_completion, visibility(agenda.tasks.isNotEmpty()))
+            views.setProgressBar(R.id.widget_completion, agenda.tasks.size.coerceAtLeast(1), agenda.done, false)
             views.setContentDescription(
                 R.id.widget_header,
                 context.getString(R.string.widget_open_day, context.getText(title), description),
@@ -226,7 +242,7 @@ class TaskWidgetProvider : AppWidgetProvider() {
                 val done = single.optBoolean("done")
                 views.setTextViewText(R.id.widget_single_title, title)
                 views.setTextViewText(R.id.widget_single_done_title, doneLabel(title))
-                views.setTextViewText(R.id.widget_single_time, single.optString("time").replace(':', '.'))
+                views.setTextViewText(R.id.widget_single_time, clockLabel(single))
                 views.setDisplayedChild(R.id.widget_single_titles, if (done) 1 else 0)
                 views.setImageViewResource(
                     R.id.widget_single_check,

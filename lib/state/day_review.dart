@@ -86,16 +86,35 @@ class DayReviewService {
     return DayMoveResult(task: moved, issues: await synchronize(moved.id));
   }
 
+  Future<({List<String> moved, Set<DayReviewIssue> issues})> rollover(
+    Set<String> ids,
+    DateTime from,
+    DateTime to,
+  ) async {
+    await reconcileWidget();
+    final moved = await _tasks.moveIncomplete(ids, from, to);
+    return (moved: moved, issues: await synchronizeAll(moved));
+  }
+
   /// Retry only the effects of a committed move, never the date write itself.
-  Future<Set<DayReviewIssue>> synchronize(String id) async {
+  Future<Set<DayReviewIssue>> synchronize(String id) => synchronizeAll([id]);
+
+  Future<Set<DayReviewIssue>> synchronizeAll(List<String> ids) async {
     final issues = <DayReviewIssue>{};
     var reconciled = false;
     try {
       await reconcileWidget();
       reconciled = true;
       // Re-read after reconciliation; a widget may have completed the task.
-      final current = await _tasks.taskById(id);
-      if (current != null) await rescheduleReminder(current);
+      for (final id in ids) {
+        try {
+          final current = await _tasks.taskById(id);
+          if (current != null) await rescheduleReminder(current);
+        } catch (error, stack) {
+          debugPrint('Agenda reminder sync failed: $error\n$stack');
+          issues.add(DayReviewIssue.reminder);
+        }
+      }
     } catch (error, stack) {
       debugPrint('Day review reminder update failed: $error\n$stack');
       issues.add(DayReviewIssue.reminder);

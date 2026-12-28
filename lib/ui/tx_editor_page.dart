@@ -15,6 +15,7 @@ import '../data/money_transaction.dart';
 import '../data/payday_dao.dart';
 import '../data/task.dart';
 import '../receipt/receipt_inbox.dart';
+import '../parse/quick_transaction.dart';
 import '../state/money_store.dart';
 import '../state/settings_store.dart';
 import '../util/format.dart';
@@ -34,6 +35,8 @@ class TxEditorPage extends StatefulWidget {
     super.key,
     this.transaction,
     this.initialDate,
+    this.suggestion,
+    this.initialAccountId,
     this.initialKind = 'expense',
     this.initialBill,
     this.saveBillPayment,
@@ -46,6 +49,8 @@ class TxEditorPage extends StatefulWidget {
 
   final MoneyTransaction? transaction;
   final DateTime? initialDate;
+  final MoneyTransaction? suggestion;
+  final String? initialAccountId;
   final String initialKind;
   final PlannedBill? initialBill;
   final Future<void> Function(MoneyTransaction)? saveBillPayment;
@@ -74,7 +79,8 @@ class _TxEditorPageState extends State<TxEditorPage> {
   bool _scanning = false;
   bool _manualKindChosen = false;
   bool _hasScanDraft = false;
-  late final String _entryId = widget.transaction?.id ?? const Uuid().v4();
+  late final String _entryId =
+      widget.transaction?.id ?? widget.suggestion?.id ?? const Uuid().v4();
 
   bool get _isEditing => widget.transaction != null;
   bool get _isTransfer => _kind == 'transfer';
@@ -85,7 +91,7 @@ class _TxEditorPageState extends State<TxEditorPage> {
   @override
   void initState() {
     super.initState();
-    final transaction = widget.transaction;
+    final transaction = widget.transaction ?? widget.suggestion;
     final bill = widget.initialBill;
     _kind = transaction?.kind ?? widget.initialKind;
     _manualKindChosen =
@@ -93,7 +99,14 @@ class _TxEditorPageState extends State<TxEditorPage> {
     _amount = transaction?.amount.abs() ?? bill?.amount ?? 0;
     _categoryId =
         transaction?.categoryId ?? (bill == null ? null : 'cat-exp-tagihan');
-    _accountId = transaction?.accountId ?? bill?.accountId;
+    _accountId =
+        transaction?.accountId ?? bill?.accountId ?? widget.initialAccountId;
+    if (widget.suggestion != null &&
+        !context.read<MoneyStore>().activeAccounts.any(
+          (a) => a.id == _accountId,
+        )) {
+      _accountId = null;
+    }
     _toAccountId = transaction?.toAccountId;
     _detail = transaction?.detail;
     _date = transaction == null
@@ -130,15 +143,23 @@ class _TxEditorPageState extends State<TxEditorPage> {
         !_isTransfer &&
         (_categoryId == null ||
             !categories.any((category) => category.id == _categoryId))) {
-      final preferredCategory = widget.initialBill != null || categories.isEmpty
+      final preferredCategory =
+          widget.suggestion != null ||
+              widget.initialBill != null ||
+              categories.isEmpty
           ? null
           : categories.first.id;
       changed = _categoryId != preferredCategory;
       _categoryId = preferredCategory;
     }
-    if (_accountId == null ||
-        (!_isEditing && !accounts.any((account) => account.id == _accountId))) {
-      _accountId = accounts.isEmpty ? null : accounts.first.id;
+    if (widget.suggestion == null &&
+        (_accountId == null ||
+            (!_isEditing &&
+                !accounts.any((account) => account.id == _accountId)))) {
+      final last = context.read<SettingsStore?>()?.lastWallet;
+      _accountId =
+          accounts.where((a) => a.id == last).firstOrNull?.id ??
+          accounts.firstOrNull?.id;
       changed = true;
     }
     if (_isTransfer &&
@@ -153,6 +174,34 @@ class _TxEditorPageState extends State<TxEditorPage> {
       changed = true;
     }
     if (changed && mounted) setState(() {});
+  }
+
+  Future<void> _quickEntry() async {
+    final store = context.read<MoneyStore>();
+    final draft = await showModalBottomSheet<QuickTransaction>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      sheetAnimationStyle: EsokMotion.presentation(context),
+      showDragHandle: true,
+      builder: (_) => _QuickEntry(store: store, wallet: _accountId),
+    );
+    if (draft == null || !mounted) return;
+    setState(() {
+      _amount = draft.amount;
+      _kind = draft.kind;
+      _manualKindChosen = true;
+      _accountId = draft.from ?? _accountId;
+      _toAccountId = draft.to;
+      _categoryId = draft.categoryId;
+      _noteController.text = draft.note;
+      _creatingCategory = false;
+    });
+    if (_accountId == null) {
+      _toast('Pilih dompet untuk melanjutkan.');
+    } else if (!_isTransfer && _categoryId == null) {
+      _toast('Pilih kategori untuk melanjutkan.');
+    }
   }
 
   void _pressKey(String key) {
@@ -248,9 +297,8 @@ class _TxEditorPageState extends State<TxEditorPage> {
     );
     if (selected == null || !mounted) return;
     if (selected == '__manage__') {
-      await Navigator.of(context).push(
-        EsokMotion.route<void>((_) => const ManageAccountsPage()),
-      );
+      await Navigator.of(context)
+          .push(EsokMotion.route<void>((_) => const ManageAccountsPage()));
       if (!mounted) return;
       final refreshed = context.read<MoneyStore>().activeAccounts;
       setState(() {
@@ -369,6 +417,7 @@ class _TxEditorPageState extends State<TxEditorPage> {
         _sameKind && !_hasScanDraft && original?.categoryId == null;
     return (_categoryId != null ||
             preservingNoCategory ||
+            widget.suggestion != null ||
             widget.initialBill != null) &&
         _accountId != null;
   }
@@ -390,11 +439,12 @@ class _TxEditorPageState extends State<TxEditorPage> {
         accountId: _accountId!,
         toAccountId: _isTransfer ? _toAccountId : null,
         date: dateKey(_date!),
-        time: widget.transaction?.time,
+        time: widget.transaction?.time ?? widget.suggestion?.time,
         note: note.isEmpty ? null : note,
         detail: _detail,
         createdAt:
             widget.transaction?.createdAt ??
+            widget.suggestion?.createdAt ??
             DateTime.now().millisecondsSinceEpoch,
       );
       final previous = widget.transaction;
@@ -407,6 +457,14 @@ class _TxEditorPageState extends State<TxEditorPage> {
         await store.updateTransaction(transaction);
       } else {
         await store.addTransaction(transaction);
+      }
+      if (!_isEditing && widget.initialBill == null) {
+        try {
+          await settings.rememberWallet(transaction.accountId);
+        } catch (_) {
+          // A preference failure must never invite a duplicate money write.
+          debugPrint('Dompet terakhir belum tersimpan.');
+        }
       }
       final receipt = widget.receiptImage;
       if (receipt != null) {
@@ -676,15 +734,38 @@ class _TxEditorPageState extends State<TxEditorPage> {
               SizedBox(
                 width: double.infinity,
                 height: 48,
-                child: Center(
-                  child: Semantics(
-                    header: true,
-                    child: Text(
-                      _isEditing ? 'Ubah' : 'Catat',
-                      style: Theme.of(context).textTheme.titleMedium
-                          ?.copyWith(fontWeight: FontWeight.w600),
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    Semantics(
+                      header: true,
+                      child: Text(
+                        _isEditing ? 'Ubah' : 'Catat',
+                        style: Theme.of(context).textTheme.titleMedium
+                            ?.copyWith(fontWeight: FontWeight.w600),
+                      ),
                     ),
-                  ),
+                    if (!_isEditing &&
+                        widget.initialBill == null &&
+                        !_hasScanDraft &&
+                        widget.receiptImage == null)
+                      Positioned(
+                        right: 12,
+                        child: TextButton(
+                          onPressed: _saving || _scanning || _addingCategory
+                              ? null
+                              : _quickEntry,
+                          child:
+                              MediaQuery.textScalerOf(context).scale(14) > 16 ||
+                                  constraints.maxWidth < 350
+                              ? const Tooltip(
+                                  message: 'Ketik cepat',
+                                  child: Icon(Icons.bolt_rounded),
+                                )
+                              : const Text('Ketik cepat'),
+                        ),
+                      ),
+                  ],
                 ),
               ),
               Padding(
@@ -2492,6 +2573,92 @@ class _WalletSheetState extends State<_WalletSheet> {
           child: const Text('Kelola dompet'),
         ),
       ],
+    );
+  }
+}
+
+class _QuickEntry extends StatefulWidget {
+  const _QuickEntry({required this.store, required this.wallet});
+  final MoneyStore store;
+  final String? wallet;
+  @override
+  State<_QuickEntry> createState() => _QuickEntryState();
+}
+
+class _QuickEntryState extends State<_QuickEntry> {
+  String input = '';
+  @override
+  Widget build(BuildContext context) {
+    final store = widget.store;
+    final draft = parseQuickTransaction(
+      input,
+      store.activeAccounts,
+      store.categories,
+    );
+    final origin = draft?.from ?? widget.wallet;
+    final summary = draft == null
+        ? null
+        : [
+            switch (draft.kind) {
+              'income' => 'Masuk',
+              'transfer' => 'Transfer',
+              _ => 'Keluar',
+            },
+            rupiahText(draft.amount),
+            if (origin != null) store.accountName(origin) else 'Pilih dompet',
+            if (draft.to != null)
+              '→ ${store.accountName(draft.to)}'
+            else if (draft.categoryId != null)
+              store.categoryName(draft.categoryId)
+            else
+              'Pilih kategori',
+          ].join(' · ');
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(
+          20,
+          0,
+          20,
+          MediaQuery.viewInsetsOf(context).bottom + 20,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('Ketik cepat', style: Theme.of(context).textTheme.titleLarge),
+            const SizedBox(height: 12),
+            TextField(
+              autofocus: true,
+              maxLength: 180,
+              decoration: const InputDecoration(
+                hintText: 'kopi 25k tunai',
+                counterText: '',
+              ),
+              onChanged: (value) => setState(() => input = value),
+              onSubmitted: (_) {
+                if (draft != null) Navigator.pop(context, draft);
+              },
+            ),
+            const SizedBox(height: 12),
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                summary ??
+                    (input.trim().isEmpty
+                        ? 'Coba “gaji 5jt” atau “transfer 200k BCA ke DANA”.'
+                        : 'Gunakan satu nominal. Untuk transfer, tulis kedua nama dompet aktif yang berbeda.'),
+              ),
+            ),
+            const SizedBox(height: 18),
+            FilledButton(
+              onPressed: draft == null
+                  ? null
+                  : () => Navigator.pop(context, draft),
+              child: const Text('Tinjau transaksi'),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

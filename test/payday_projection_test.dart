@@ -34,6 +34,23 @@ PlannedBill _bill(
 );
 
 void main() {
+  test('allowance deducts bills and reserve and stops on payday', () {
+    final p = PaydayProjection.build(
+      PaydayPlan(
+        schedule: _schedule,
+        bills: [_bill('Kos', 450000, '2026-11-20')],
+      ),
+      today: '2026-11-09',
+      balance: 1500000,
+    );
+    expect(p.dailyAllowance('2026-11-09'), (days: 14, amount: 75000));
+    expect(p.dailyAllowance('2026-11-09', reserve: 140000), (
+      days: 14,
+      amount: 65000,
+    ));
+    expect(p.dailyAllowance('2026-11-22', reserve: 1600000)?.amount, 0);
+    expect(p.dailyAllowance('2026-11-23'), isNull);
+  });
   test(
     'estimate sums bills on the first deficit date in the selected wallet',
     () {

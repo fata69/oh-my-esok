@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../data/account.dart';
 import '../state/money_store.dart';
 import '../util/format.dart';
+import 'amount_privacy.dart';
 import 'action_sheet.dart';
 import 'chevron.dart';
 import 'money_icon_catalog.dart';
@@ -67,9 +68,9 @@ class _ManageAccountsPageState extends State<ManageAccountsPage> {
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       barrierColor: EsokColors.scrim,
-      builder: (_) => _AmountSheet(
+      builder: (context) => _AmountSheet(
         title: 'Koreksi saldo',
-        subtitle: 'Saldo menurut catatan: ${numberText(current)}',
+        subtitle: 'Saldo menurut catatan: ${context.money(current)}',
         initial: current < 0 ? 0 : current,
       ),
     );
@@ -325,8 +326,7 @@ class _ManageAccountsPageState extends State<ManageAccountsPage> {
                               in active
                                   .where((account) => account.type == group.$1)
                                   .indexed) ...[
-                            if (index > 0)
-                              const Divider(height: 1, indent: 54),
+                            if (index > 0) const Divider(height: 1, indent: 54),
                             Padding(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 14,
@@ -407,7 +407,9 @@ class _TotalDanaBar extends StatelessWidget {
                 ),
               ),
               Text(
-                numberText(total),
+                context.amountsHidden
+                    ? context.maskedAmount
+                    : numberText(total),
                 style: TextStyle(
                   fontSize: 22,
                   fontWeight: FontWeight.w700,
@@ -473,7 +475,9 @@ class _AccountRow extends StatelessWidget {
               ),
             ),
             Text(
-              numberText(balance),
+              context.amountsHidden
+                  ? context.maskedAmount
+                  : numberText(balance),
               style: TextStyle(
                 fontSize: 14,
                 color: color,

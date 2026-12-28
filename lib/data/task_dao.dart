@@ -228,6 +228,26 @@ class TaskDao {
     });
   }
 
+  Future<List<String>> moveIncomplete(
+    Set<String> ids,
+    String from,
+    String to,
+  ) => _db.transaction((txn) async {
+    final moved = <String>[];
+    for (final id in ids) {
+      final count = await txn.update(
+        'tasks',
+        {'scheduled_date': to},
+        where:
+            'id = ? AND scheduled_date = ? AND is_done = 0 '
+            'AND series_id IS NULL AND repeat_weekdays IS NULL AND is_skipped = 0',
+        whereArgs: [id, from],
+      );
+      if (count == 1) moved.add(id);
+    }
+    return moved;
+  });
+
   Future<void> setDone(String id, bool done) async {
     if (id.startsWith('occ:')) {
       await _db.transaction((txn) async {
@@ -391,6 +411,43 @@ class TaskDao {
       if (existing.isNotEmpty) await _saveOccurrence(txn, current, updated);
     }
   });
+
+  /// Stored tasks plus one representative upcoming occurrence per series.
+  /// Never expand an unbounded series into the search index.
+  static List<Task> searchable(List<Task> rows, DateTime now) {
+    final rules = rows.where((t) => t.isRepeatRule).toList();
+    final blocked = <String>{};
+    final results = <Task>[];
+    for (final task in rows.where((t) => !t.isRepeatRule)) {
+      if (task.isOccurrence) {
+        blocked.add(task.id);
+        if (!_visibleOccurrence(task, rules)) continue;
+        blocked.add(Task.occurrenceId(task.recurrenceId, task.scheduledDate));
+      }
+      if (!task.isSkipped) results.add(task);
+    }
+    for (final rule in rules) {
+      var day = rule.date.isAfter(now) ? rule.date : dateOnly(now);
+      while (rule.coversRepeatDate(dateKey(day))) {
+        final key = dateKey(day);
+        if (rule.repeatsOn(key) &&
+            !blocked.contains(Task.occurrenceId(rule.recurrenceId, key))) {
+          results.add(rule.occurrenceOn(key));
+          break;
+        }
+        if (!rule.repeatWeekdays.any((w) => w >= 1 && w <= 7)) break;
+        day = DateTime(day.year, day.month, day.day + 1);
+      }
+    }
+    results.sort(
+      (a, b) => a.date
+          .difference(now)
+          .inDays
+          .abs()
+          .compareTo(b.date.difference(now).inDays.abs()),
+    );
+    return results;
+  }
 
   Future<List<Task>> all() => readAll(_db);
 

@@ -5,9 +5,12 @@ import 'package:provider/provider.dart';
 import '../data/account.dart';
 import '../data/money_transaction.dart';
 import '../data/task.dart';
+import '../state/money_inbox.dart';
 import '../state/money_store.dart';
+import 'money_inbox_page.dart';
 import '../state/settings_store.dart';
 import '../util/format.dart';
+import 'amount_privacy.dart';
 import '../widget/widget_sync.dart';
 import 'action_sheet.dart';
 import 'calendar_sheet.dart';
@@ -21,6 +24,7 @@ import 'tab_layout.dart';
 import 'motion.dart';
 import 'theme.dart';
 import 'tx_editor_page.dart';
+import 'wallet_deck.dart';
 
 class MoneyPage extends StatefulWidget {
   const MoneyPage({super.key});
@@ -53,6 +57,16 @@ class MoneyPage extends StatefulWidget {
     );
   }
 
+  static Future<void> openSearchResult(
+    BuildContext context,
+    MoneyTransaction transaction,
+  ) => _showActions(
+    context,
+    context.read<MoneyStore>(),
+    transaction,
+    revealSavedMonth: false,
+  );
+
   static Future<void> _showActions(
     BuildContext context,
     MoneyStore store,
@@ -65,7 +79,8 @@ class MoneyPage extends StatefulWidget {
       title: 'Transaksi',
       actions: [
         const EsokSheetAction('edit', 'Ubah', CupertinoIcons.pencil),
-        if (transaction.detail?.trim().isNotEmpty == true)
+        if (!(context.read<SettingsStore?>()?.hideAmounts ?? false) &&
+            transaction.detail?.trim().isNotEmpty == true)
           const EsokSheetAction(
             'items',
             'Rincian barang',
@@ -153,6 +168,7 @@ class _MoneyPageState extends State<MoneyPage> {
   );
   static const _uncategorized = '';
   _LedgerFilter _filter = _defaultFilter;
+  var _layout = WalletLayout.stack;
 
   @override
   void didChangeDependencies() {
@@ -236,56 +252,43 @@ class _MoneyPageState extends State<MoneyPage> {
     final colors = EsokColors.of(context);
     final settings = context.watch<SettingsStore?>();
     final hidden = settings?.hideAmounts ?? false;
+    final layout = settings?.walletLayout ?? _layout;
     final header = <Widget>[
-      _BalanceBlock(store: store, hidden: hidden),
-      PaydayOverview(store: store),
-      const SizedBox(height: 24),
-      Semantics(
-        header: true,
-        child: Text(
-          'Transaksi',
-          style: text.titleMedium?.copyWith(fontWeight: FontWeight.w700),
-        ),
+      _BalanceBlock(
+        store: store,
+        hidden: hidden,
+        layout: layout,
+        chooseLayout: () async {
+          final choice = await showEsokActionSheet<WalletLayout>(
+            context,
+            title: 'Tampilan dompet',
+            actions: [
+              for (final mode in WalletLayout.values)
+                EsokSheetAction(mode, switch (mode) {
+                  WalletLayout.stack => 'Tumpukan',
+                  WalletLayout.carousel => 'Carousel',
+                  WalletLayout.list => 'Daftar',
+                }, mode == layout ? Icons.check_rounded : _layoutIcon(mode)),
+            ],
+          );
+          if (choice == null || !mounted) return;
+          if (settings == null) {
+            setState(() => _layout = choice);
+          } else {
+            await settings.setWalletLayout(choice);
+          }
+        },
       ),
+      PaydayOverview(store: store),
       const SizedBox(height: 8),
       Row(
         children: [
           Expanded(
-            child: Material(
-              color: colors.surface,
-              borderRadius: BorderRadius.circular(16),
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                onTap: () => Navigator.of(context).push<void>(
-                  EsokMotion.route<void>(
-                    (_) => const _TransactionSearchPage(),
-                  ),
-                ),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(minHeight: 48),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 8,
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          CupertinoIcons.search,
-                          size: 18,
-                          color: colors.muted,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            'Cari transaksi',
-                            style: TextStyle(color: colors.muted, fontSize: 14.5),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
+            child: Semantics(
+              header: true,
+              child: Text(
+                'Transaksi',
+                style: text.titleMedium?.copyWith(fontWeight: FontWeight.w700),
               ),
             ),
           ),
@@ -294,10 +297,12 @@ class _MoneyPageState extends State<MoneyPage> {
             child: TextButton.icon(
               onPressed: _editFilter,
               style: TextButton.styleFrom(
-                foregroundColor: filterActive ? colors.onAction : colors.ink,
+                foregroundColor: filterActive ? colors.onAction : colors.tint,
                 minimumSize: const Size(48, 48),
                 padding: const EdgeInsets.symmetric(horizontal: 14),
-                backgroundColor: filterActive ? colors.tint : colors.surface,
+                backgroundColor: filterActive
+                    ? colors.tint
+                    : Colors.transparent,
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(16),
                 ),
@@ -356,6 +361,22 @@ class _MoneyPageState extends State<MoneyPage> {
               EsokMotion.route<void>((_) => const _TransactionSearchPage()),
             ),
           ),
+          const SizedBox(width: 8),
+          ListenableBuilder(
+            listenable: MoneyInbox.instance,
+            builder: (context, _) {
+              final count = MoneyInbox.instance.pending.length;
+              return Badge.count(
+                count: count,
+                isLabelVisible: count > 0,
+                child: EsokToolbarIconButton(
+                  icon: CupertinoIcons.tray,
+                  tooltip: 'Notifikasi transaksi',
+                  onTap: () => MoneyInboxPage.open(context),
+                ),
+              );
+            },
+          ),
           if (settings != null) ...[
             const SizedBox(width: 8),
             EsokToolbarIconButton(
@@ -394,7 +415,9 @@ class _MoneyPageState extends State<MoneyPage> {
               if (first)
                 _DayHeader(
                   date: DateTime.parse(date),
-                  net: _hasCriteria ? null : store.netForDay(visible[date]!),
+                  net: hidden || _hasCriteria
+                      ? null
+                      : store.netForDay(visible[date]!),
                 ),
               _TransactionRow(
                 first: first,
@@ -807,8 +830,21 @@ class _LedgerFilterSheetState extends State<_LedgerFilterSheet> {
   }
 }
 
+IconData _layoutIcon(WalletLayout layout) => switch (layout) {
+  WalletLayout.stack => Icons.layers_outlined,
+  WalletLayout.carousel => Icons.view_carousel_outlined,
+  WalletLayout.list => Icons.format_list_bulleted_rounded,
+};
+
 class _BalanceBlock extends StatelessWidget {
-  const _BalanceBlock({required this.store, this.hidden = false});
+  const _BalanceBlock({
+    required this.store,
+    required this.hidden,
+    required this.layout,
+    required this.chooseLayout,
+  });
+  final WalletLayout layout;
+  final VoidCallback chooseLayout;
 
   final MoneyStore store;
   final bool hidden;
@@ -892,6 +928,12 @@ class _BalanceBlock extends StatelessWidget {
                 ),
               ),
             ),
+            if (accounts.isNotEmpty)
+              IconButton(
+                tooltip: 'Tampilan dompet',
+                onPressed: chooseLayout,
+                icon: Icon(_layoutIcon(layout), size: 21),
+              ),
             Flexible(
               flex: 2,
               child: TextButton(
@@ -917,6 +959,15 @@ class _BalanceBlock extends StatelessWidget {
               'Belum ada dompet.',
               style: TextStyle(fontSize: 12, color: colors.muted),
             ),
+          )
+        else if (layout == WalletLayout.stack)
+          WalletStack(accounts: accounts, store: store, hidden: hidden)
+        else if (layout == WalletLayout.carousel)
+          WalletDeck(
+            key: ValueKey(accounts.length == 1),
+            accounts: accounts,
+            store: store,
+            hidden: hidden,
           )
         else
           EsokContentGroup(
@@ -1041,7 +1092,7 @@ class _AccountBalanceRow extends StatelessWidget {
             ],
           ),
           amount: Text(
-            numberText(balance),
+            context.amountsHidden ? context.maskedAmount : numberText(balance),
             style: TextStyle(
               fontSize: 14,
               color: color,
@@ -1239,7 +1290,7 @@ class _TransactionRow extends StatelessWidget {
             ],
           ),
           amount: Text(
-            _amount,
+            context.amountsHidden ? context.maskedAmount : _amount,
             style: TextStyle(
               fontSize: 14,
               color: amountColor,
