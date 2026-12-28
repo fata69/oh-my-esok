@@ -11,6 +11,8 @@ import '../data/payday_dao.dart';
 import '../data/task.dart';
 import '../widget/widget_sync.dart';
 import 'money_report.dart';
+import 'merchant_history.dart';
+import 'spending_insights.dart';
 
 class NameConflictException implements Exception {}
 
@@ -37,6 +39,38 @@ class MoneyStore extends ChangeNotifier {
   List<MoneyTransaction> _allTransactions = const [];
   List<MoneyTransaction> _monthTransactions = const [];
   int _revision = 0;
+  WeeklySpend weeklySpending(DateTime end) =>
+      WeeklySpend.from(_allTransactions, end);
+
+  List<SubscriptionSuggestion> subscriptionSuggestions(DateTime day) =>
+      detectSubscriptions(
+        rows: _allTransactions,
+        bills: _paydayPlan?.bills ?? const [],
+        accounts: activeAccounts.map((a) => a.id).toSet(),
+        today: day,
+      );
+
+  MerchantHistory? _merchantHistory;
+  MerchantHistory get merchants =>
+      _merchantHistory ??= MerchantHistory(_allTransactions, _categories);
+
+  Iterable<MoneyTransaction> get recentImports {
+    final cutoff = DateTime.now()
+        .subtract(const Duration(days: 7))
+        .millisecondsSinceEpoch;
+    return _allTransactions.where(
+      (tx) =>
+          tx.autoImported && tx.createdAt >= cutoff && !isBillPayment(tx.id),
+    );
+  }
+
+  Future<bool> undoImport(String id) async {
+    if (!await _transactionDao.undoImport(id)) return false;
+    await _loadMonth();
+    await WidgetSync.push();
+    return true;
+  }
+
   PaydayPlan? _paydayPlan;
 
   DateTime get month => _month;
@@ -202,6 +236,7 @@ class MoneyStore extends ChangeNotifier {
     await write(_paydayDao!);
     await _loadPayday();
     notifyListeners();
+    await WidgetSync.push();
   }
 
   Future<void> savePayday(PaydaySchedule schedule) =>
@@ -255,6 +290,7 @@ class MoneyStore extends ChangeNotifier {
 
   Future<void> _loadMeta() async {
     final results = await Future.wait([_categoryDao.all(), _accountDao.all()]);
+    _merchantHistory = null;
     _categories = results[0] as List<MoneyCategory>;
     _accounts = results[1] as List<Account>;
   }
@@ -262,6 +298,7 @@ class MoneyStore extends ChangeNotifier {
   Future<void> _loadMonth() async {
     final all = await _transactionDao.all();
     _allTransactions = all;
+    _merchantHistory = null;
     final start = dateKey(_month);
     final end = dateKey(DateTime(_month.year, _month.month + 1, 0));
     _monthTransactions = all
@@ -297,6 +334,13 @@ class MoneyStore extends ChangeNotifier {
   Future<List<MoneyTransaction>> allTransactions() => _transactionDao.all();
 
   Future<int> countTransactions() => _transactionDao.countAll();
+
+  Future<void> addImports(List<MoneyTransaction> transactions) async {
+    if (transactions.isEmpty) return;
+    await _transactionDao.insertImports(transactions);
+    await _loadMonth();
+    await WidgetSync.push();
+  }
 
   Future<void> addTransaction(MoneyTransaction transaction) async {
     await _transactionDao.insert(transaction);
@@ -427,6 +471,7 @@ class MoneyStore extends ChangeNotifier {
     await _accountDao.insert(account);
     await _loadMeta();
     notifyListeners();
+    await WidgetSync.push();
     return account;
   }
 
@@ -451,6 +496,7 @@ class MoneyStore extends ChangeNotifier {
     );
     await _loadMeta();
     notifyListeners();
+    await WidgetSync.push();
   }
 
   Future<void> setAccountArchived(String id, bool archived) async {
@@ -458,6 +504,7 @@ class MoneyStore extends ChangeNotifier {
     await _accountDao.update(current.copyWith(archived: archived));
     await _loadMeta();
     notifyListeners();
+    await WidgetSync.push();
   }
 
   Future<void> deleteAccount(String id) async {
@@ -477,6 +524,7 @@ class MoneyStore extends ChangeNotifier {
     }
     await _loadMeta();
     notifyListeners();
+    await WidgetSync.push();
   }
 
   Future<int> accountTransactionCount(String id) =>
@@ -490,6 +538,7 @@ class MoneyStore extends ChangeNotifier {
     await _accountDao.updateSortOrders(orders);
     await _loadMeta();
     notifyListeners();
+    await WidgetSync.push();
   }
 
   Future<void> setOpeningBalance(String id, int value) async {
@@ -497,6 +546,7 @@ class MoneyStore extends ChangeNotifier {
     await _accountDao.update(current.copyWith(openingBalance: value));
     await _loadMeta();
     notifyListeners();
+    await WidgetSync.push();
   }
 
   Future<void> adjustBalance(String id, int actual) async {

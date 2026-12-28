@@ -3,7 +3,9 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../data/task.dart';
 import '../state/money_report.dart';
+import '../state/spending_insights.dart';
 import '../state/money_store.dart';
 import '../state/settings_store.dart';
 import '../util/format.dart';
@@ -33,6 +35,13 @@ class _ReportsPageState extends State<ReportsPage> {
     final report = store.monthReport;
     final hidden = context.watch<SettingsStore?>()?.hideAmounts ?? false;
     final daily = _period == _ReportPeriod.days;
+    final now = today();
+    final week =
+        !hidden &&
+            report.month.year == now.year &&
+            report.month.month == now.month
+        ? store.weeklySpending(now)
+        : null;
     final colors = EsokColors.of(context);
     return EsokTabLayout(
       toolbarLeading: EsokMonthHeader(
@@ -62,10 +71,7 @@ class _ReportsPageState extends State<ReportsPage> {
           if (hidden)
             const EsokContentGroup(
               children: [
-                Padding(
-                  padding: EdgeInsets.all(16),
-                  child: _HiddenChart(),
-                ),
+                Padding(padding: EdgeInsets.all(16), child: _HiddenChart()),
               ],
             )
           else ...[
@@ -103,6 +109,8 @@ class _ReportsPageState extends State<ReportsPage> {
                     ),
                   ),
                 ),
+                if (week != null && (week.total > 0 || week.previous > 0))
+                  _WeeklySummary(week: week, store: store),
               ],
             ),
             if (daily && report.transactionCount != 0) ...[
@@ -117,9 +125,8 @@ class _ReportsPageState extends State<ReportsPage> {
                     childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
                     title: Text(
                       'Rincian per hari',
-                      style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
+                      style: Theme.of(context).textTheme.bodyLarge
+                          ?.copyWith(fontWeight: FontWeight.w600),
                     ),
                     children: [
                       for (final day in report.daily)
@@ -146,10 +153,8 @@ class _ReportsPageState extends State<ReportsPage> {
                 foregroundColor: colors.tint,
                 minimumSize: const Size(48, 36),
                 padding: const EdgeInsets.symmetric(horizontal: 8),
-                textStyle: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                ),
+                textStyle: Theme.of(context).textTheme.bodyMedium
+                    ?.copyWith(fontSize: 13, fontWeight: FontWeight.w600),
               ),
               child: const Text('Kelola'),
             ),
@@ -157,13 +162,47 @@ class _ReportsPageState extends State<ReportsPage> {
           hidden
               ? const EsokContentGroup(
                   children: [
-                    Padding(
-                      padding: EdgeInsets.all(16),
-                      child: _HiddenChart(),
-                    ),
+                    Padding(padding: EdgeInsets.all(16), child: _HiddenChart()),
                   ],
                 )
               : _CategoryBreakdown(categories: report.expensesByCategory),
+        ],
+      ),
+    );
+  }
+}
+
+class _WeeklySummary extends StatelessWidget {
+  const _WeeklySummary({required this.week, required this.store});
+  final WeeklySpend week;
+  final MoneyStore store;
+
+  @override
+  Widget build(BuildContext context) {
+    final delta = week.total - week.previous;
+    final parts = [
+      if (week.previous > 0)
+        delta == 0
+            ? 'Sama dengan 7 hari sebelumnya'
+            : '${rupiahText(delta.abs())} lebih ${delta > 0 ? 'banyak' : 'sedikit'} dari 7 hari sebelumnya',
+      if (week.topCategory case final id?)
+        'Terbesar di ${store.categoryName(id)}',
+    ];
+    final text = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Divider(height: 20),
+          Text(
+            '7 hari terakhir · ${rupiahText(week.total)}',
+            style: text.bodyLarge?.copyWith(fontWeight: FontWeight.w600),
+          ),
+          if (parts.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(parts.join(' · '), style: text.bodySmall),
+          ],
         ],
       ),
     );
@@ -268,10 +307,11 @@ class _CategoryBreakdown extends StatelessWidget {
                 const SizedBox(height: 12),
               ],
               for (var i = 0; i < categories.length; i++) ...[
-                if (i != 0) const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 12),
-                  child: Divider(height: 1),
-                ),
+                if (i != 0)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 12),
+                    child: Divider(height: 1),
+                  ),
                 Wrap(
                   spacing: 8,
                   runSpacing: 4,

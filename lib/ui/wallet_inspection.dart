@@ -28,6 +28,34 @@ class _WalletInspectionState extends State<_WalletInspection>
     duration: const Duration(milliseconds: 470),
     value: 1,
   );
+  final _sensor = ValueNotifier(Offset.zero);
+  StreamSubscription<dynamic>? _subscription;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final active =
+        Platform.isAndroid &&
+        !EsokMotion.reduced(context) &&
+        ModalRoute.isCurrentOf(context) == true;
+    if (active && _subscription == null) {
+      _subscription = const EventChannel('esok/wallet-motion')
+          .receiveBroadcastStream()
+          .listen((event) {
+            if (mounted &&
+                event is List &&
+                event.length == 2 &&
+                _dragAngle.value == null) {
+              _sensor.value = Offset(event[0] as double, event[1] as double);
+            }
+          }, onError: (Object _) {});
+    } else if (!active && _subscription != null) {
+      _subscription!.cancel();
+      _subscription = null;
+      _sensor.value = Offset.zero;
+    }
+  }
+
   final _dragAngle = ValueNotifier<Offset?>(null);
   Offset _from = Offset.zero,
       _to = Offset.zero,
@@ -40,6 +68,8 @@ class _WalletInspectionState extends State<_WalletInspection>
 
   @override
   void dispose() {
+    _subscription?.cancel();
+    _sensor.dispose();
     _dragAngle.dispose();
     _settle.dispose();
     super.dispose();
@@ -132,6 +162,7 @@ class _WalletInspectionState extends State<_WalletInspection>
         context.watch<SettingsStore?>()?.hideAmounts ?? widget.hidden;
     final store = context.watch<MoneyStore?>() ?? widget.store;
     final account = widget.account;
+    final finish = _finish(context, account);
     void activity() => Navigator.of(context)
         .push(EsokMotion.route<void>((_) => _WalletActivity(account: account)));
     // Reuse the same face widgets across animation ticks. Provider changes
@@ -142,6 +173,7 @@ class _WalletInspectionState extends State<_WalletInspection>
         CurveTween(curve: const Interval(.77, 1, curve: Curves.easeOut)),
       ),
       onActivity: activity,
+      onAdd: () => _quickEntry(context, account, store),
       onFlip: () => _rest(_side + 1),
       onClose: _close,
     );
@@ -164,7 +196,12 @@ class _WalletInspectionState extends State<_WalletInspection>
     return Material(
       type: MaterialType.transparency,
       child: AnimatedBuilder(
-        animation: Listenable.merge([widget.transition, _settle, _dragAngle]),
+        animation: Listenable.merge([
+          widget.transition,
+          _settle,
+          _dragAngle,
+          _sensor,
+        ]),
         builder: (context, _) {
           final progress = widget.transition.value;
           final pull = const Interval(
@@ -188,7 +225,7 @@ class _WalletInspectionState extends State<_WalletInspection>
             present,
           )!;
           final arc = math.sin(present * math.pi);
-          final hand = _angle;
+          final hand = _angle + _sensor.value;
           // Change faces only at the edge-on point, including the resting
           // tilt. Keep the reverse upright when the horizontal axis flips.
           final rotation = hand.dx % (2 * math.pi);
@@ -243,16 +280,21 @@ class _WalletInspectionState extends State<_WalletInspection>
                           onPanUpdate: (event) => _drag(event, width),
                           onPanEnd: _end,
                           onPanCancel: () => _rest(_side),
-                          child: WalletSurface(
-                            tilt: tilt,
-                            lift: present,
-                            child: back
-                                ? reverse
-                                : covered && pull < .25
-                                ? slot
-                                : actions.opacity.value > 0
-                                ? front
-                                : pulling,
+                          child: _walletHero(
+                            account,
+                            reduced,
+                            WalletSurface(
+                              tilt: tilt,
+                              finish: finish,
+                              lift: present,
+                              child: back
+                                  ? reverse
+                                  : covered && pull < .25
+                                  ? slot
+                                  : actions.opacity.value > 0
+                                  ? front
+                                  : pulling,
+                            ),
                           ),
                         ),
                       ),
@@ -281,12 +323,13 @@ class _InspectionActions extends StatelessWidget {
   const _InspectionActions({
     required this.opacity,
     required this.onActivity,
+    required this.onAdd,
     required this.onFlip,
     required this.onClose,
   });
 
   final Animation<double> opacity;
-  final VoidCallback onActivity, onFlip, onClose;
+  final VoidCallback onActivity, onFlip, onClose, onAdd;
 
   Widget _button(String label, IconData icon, VoidCallback onPressed) =>
       IconButton(
@@ -315,6 +358,7 @@ class _InspectionActions extends StatelessWidget {
     child: Row(
       mainAxisSize: MainAxisSize.min,
       children: [
+        _button('Catat transaksi', Icons.add_rounded, onAdd),
         _button('Aktivitas', Icons.history_rounded, onActivity),
         _button('Balik kartu', Icons.flip_rounded, onFlip),
         _button('Tutup', Icons.close_rounded, onClose),
@@ -342,79 +386,117 @@ class _CardReverse extends StatelessWidget {
       context.watch<SettingsStore?>()?.walletArt(account.id),
     );
     int income = 0, expense = 0;
+    final days = List<int>.filled(
+      DateTime(store.month.year, store.month.month + 1, 0).day,
+      0,
+    );
     for (final tx in store.monthTransactions) {
       if (tx.accountId != account.id) continue;
       if (tx.isIncome) income += tx.amount;
-      if (tx.isExpense) expense += tx.amount;
+      if (tx.isExpense) {
+        expense += tx.amount;
+        final day = DateTime.tryParse(tx.date)?.day;
+        if (day != null && day <= days.length) days[day - 1] += tx.amount;
+      }
     }
     return LayoutBuilder(
       builder: (context, box) => Material(
-        color: art.start,
+        color: art.palette(Theme.of(context).brightness).start,
         clipBehavior: Clip.antiAlias,
         borderRadius: BorderRadius.circular(WalletSize.radius(box.maxWidth)),
-        child: FittedBox(
-          fit: BoxFit.contain,
-          child: SizedBox(
-            width: 340,
-            height: 340 / WalletSize.aspect,
-            child: MediaQuery.withClampedTextScaling(
-              maxScaleFactor: 1.12,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const SizedBox(height: 18),
-                  ColoredBox(
-                    color: const Color(0xff15161b),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 14),
-                      child: Align(
-                        alignment: Alignment.centerRight,
-                        child: actions,
+        child: CustomPaint(
+          painter: WalletPrint(
+            art,
+            0,
+            brightness: Theme.of(context).brightness,
+          ),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: art
+                  .palette(Theme.of(context).brightness)
+                  .start
+                  .withValues(alpha: .78),
+            ),
+            child: FittedBox(
+              fit: BoxFit.contain,
+              child: SizedBox(
+                width: 340,
+                height: 340 / WalletSize.aspect,
+                child: MediaQuery.withClampedTextScaling(
+                  maxScaleFactor: 1.12,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const SizedBox(height: 18),
+                      ColoredBox(
+                        color: const Color(0xff15161b),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 14),
+                          child: Align(
+                            alignment: Alignment.centerRight,
+                            child: actions,
+                          ),
+                        ),
                       ),
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(21, 18, 21, 12),
-                    child: Text(
-                      monthTitle(store.month),
-                      style: TextStyle(
-                        fontSize: 15,
-                        color: art.ink,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                  for (final (label, amount) in [
-                    ('Masuk', income),
-                    ('Keluar', expense),
-                  ])
-                    Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 21,
-                        vertical: 5,
-                      ),
-                      child: Row(
-                        children: [
-                          Text(label, style: TextStyle(color: art.ink)),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: FittedBox(
-                              fit: BoxFit.scaleDown,
-                              alignment: Alignment.centerRight,
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(21, 18, 21, 12),
+                        child: Row(
+                          children: [
+                            Expanded(
                               child: Text(
-                                hidden ? '••••••' : rupiahText(amount),
+                                monthTitle(store.month),
                                 style: TextStyle(
+                                  fontSize: 15,
                                   color: art.ink,
-                                  fontSize: 18,
                                   fontWeight: FontWeight.w700,
                                 ),
                               ),
                             ),
-                          ),
-                        ],
+                            if (!hidden && expense > 0)
+                              Semantics(
+                                label: 'Pengeluaran harian',
+                                child: CustomPaint(
+                                  key: const ValueKey('wallet-days'),
+                                  size: const Size(116, 26),
+                                  painter: _DailyBars(days, art.ink),
+                                ),
+                              ),
+                          ],
+                        ),
                       ),
-                    ),
-                ],
+                      for (final (label, amount) in [
+                        ('Masuk', income),
+                        ('Keluar', expense),
+                      ])
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 21,
+                            vertical: 5,
+                          ),
+                          child: Row(
+                            children: [
+                              Text(label, style: TextStyle(color: art.ink)),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  alignment: Alignment.centerRight,
+                                  child: Text(
+                                    hidden ? '••••••' : rupiahText(amount),
+                                    style: TextStyle(
+                                      color: art.ink,
+                                      fontSize: 18,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
               ),
             ),
           ),
@@ -422,4 +504,32 @@ class _CardReverse extends StatelessWidget {
       ),
     );
   }
+}
+
+class _DailyBars extends CustomPainter {
+  const _DailyBars(this.days, this.ink);
+  final List<int> days;
+  final Color ink;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final peak = days.reduce(math.max);
+    if (peak <= 0) return;
+    final step = size.width / days.length;
+    final brush = Paint()
+      ..strokeWidth = step * .62
+      ..strokeCap = StrokeCap.round;
+    for (final (i, amount) in days.indexed) {
+      final x = (i + .5) * step;
+      final y = size.height - 1;
+      canvas.drawLine(
+        Offset(x, y),
+        Offset(x, y - math.max(.3, (size.height - 2) * amount / peak)),
+        brush..color = amount == 0 ? ink.withValues(alpha: .25) : ink,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_DailyBars oldDelegate) =>
+      days != oldDelegate.days || oldDelegate.ink != ink;
 }

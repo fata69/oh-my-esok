@@ -74,6 +74,7 @@ class MoneyNotificationListener : NotificationListenerService() {
                 .put("source", source).put("wallet", wallet)
                 .put("amount", notice.amount).put("kind", notice.kind)
                 .put("review", notice.review || wallet.isEmpty())
+            notice.merchantKey?.let { entry.put("merchantKey", it) }
             inbox.save((rows + entry).takeLast(100))
             MoneyInboxBridge.changed?.invoke()
         }

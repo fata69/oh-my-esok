@@ -28,7 +28,7 @@ abstract class MoneyWidgetProviderBase : AppWidgetProvider() {
         for (appWidgetId in appWidgetIds) {
             appWidgetManager.updateAppWidget(
                 appWidgetId,
-                buildMoneyWidgetViews(context, layoutId),
+                buildMoneyWidgetViews(context, layoutId, appWidgetId),
             )
         }
     }
@@ -41,8 +41,18 @@ abstract class MoneyWidgetProviderBase : AppWidgetProvider() {
     ) {
         appWidgetManager.updateAppWidget(
             appWidgetId,
-            buildMoneyWidgetViews(context, layoutId),
+            buildMoneyWidgetViews(context, layoutId, appWidgetId),
         )
+    }
+}
+
+class SmartWalletProvider : MoneyWidgetProviderBase() {
+    override val layoutId: Int = R.layout.smart_wallet
+
+    override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+        val edit = HomeWidgetPlugin.getData(context).edit()
+        for (id in appWidgetIds) edit.remove("smart_selected_$id").remove("smart_default_$id")
+        edit.apply()
     }
 }
 
@@ -58,6 +68,7 @@ object MoneyWidgetRefresher {
     fun refreshAll(context: Context) {
         val manager = AppWidgetManager.getInstance(context)
         for ((provider, layoutId) in listOf(
+            SmartWalletProvider::class.java to R.layout.smart_wallet,
             MoneyWidgetProvider::class.java to R.layout.money_widget_square,
             MoneyWidgetBarProvider::class.java to R.layout.money_widget_bar,
         )) {
@@ -65,13 +76,13 @@ object MoneyWidgetRefresher {
                 android.content.ComponentName(context, provider),
             )
             for (id in ids) {
-                manager.updateAppWidget(id, buildMoneyWidgetViews(context, layoutId))
+                manager.updateAppWidget(id, buildMoneyWidgetViews(context, layoutId, id))
             }
         }
     }
 }
 
-private fun buildMoneyWidgetViews(context: Context, layoutId: Int): RemoteViews {
+private fun buildMoneyWidgetViews(context: Context, layoutId: Int, widgetId: Int): RemoteViews {
     val views = RemoteViews(context.packageName, layoutId)
     val prefs = HomeWidgetPlugin.getData(context)
     val raw = prefs.getString("money_summary_json", "{}") ?: "{}"
@@ -81,6 +92,7 @@ private fun buildMoneyWidgetViews(context: Context, layoutId: Int): RemoteViews 
         JSONObject()
     }
 
+    if (layoutId == R.layout.smart_wallet) return smartWalletViews(context, views, json, widgetId)
     val masked = json.optBoolean("masked", false)
     val date = LocalDate.now()
     val snapshotDate = try {

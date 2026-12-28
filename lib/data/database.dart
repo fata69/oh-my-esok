@@ -16,7 +16,7 @@ class AppDatabase {
     final directory = await getDatabasesPath();
     final db = await openDatabase(
       p.join(directory, 'esok.db'),
-      version: 8,
+      version: 9,
       onCreate: (db, version) async {
         await _createTasks(db);
         await _createMoney(db);
@@ -57,6 +57,22 @@ class AppDatabase {
           await NoteDao.createTable(db);
           await PaydayDao.createTables(db);
         }
+        if (oldVersion < 9) {
+          await db.execute(
+            'ALTER TABLE tasks ADD COLUMN important INTEGER NOT NULL DEFAULT 0',
+          );
+          await db.execute(
+            'ALTER TABLE tasks ADD COLUMN persistent INTEGER NOT NULL DEFAULT 0',
+          );
+          if (oldVersion >= 2) {
+            await db.execute(
+              'ALTER TABLE transactions ADD COLUMN merchant_key TEXT',
+            );
+            await db.execute(
+              'ALTER TABLE transactions ADD COLUMN auto_import INTEGER NOT NULL DEFAULT 0',
+            );
+          }
+        }
       },
     );
 
@@ -77,7 +93,9 @@ CREATE TABLE tasks (
   repeat_weekdays TEXT,
   series_id       TEXT,
   repeat_until    TEXT,
-  is_skipped      INTEGER NOT NULL DEFAULT 0
+  is_skipped      INTEGER NOT NULL DEFAULT 0,
+  important       INTEGER NOT NULL DEFAULT 0,
+  persistent      INTEGER NOT NULL DEFAULT 0
 )
 ''');
     await db.execute('CREATE INDEX idx_tasks_date ON tasks(scheduled_date)');
@@ -119,6 +137,8 @@ CREATE TABLE transactions (
   time          TEXT,
   note          TEXT,
   detail        TEXT,
+  merchant_key  TEXT,
+  auto_import   INTEGER NOT NULL DEFAULT 0,
   created_at    INTEGER NOT NULL
 )
 ''');

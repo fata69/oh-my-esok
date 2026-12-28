@@ -183,6 +183,7 @@ class _WalletStackState extends State<WalletStack> {
             ];
             Widget card(int i) {
               final a = accounts[i];
+              final finish = _finish(context, a);
               final balance = widget.store.balanceForAccount(a.id);
               final held = i == moving;
               final covered = !held && !_spread && i < last;
@@ -282,6 +283,7 @@ class _WalletStackState extends State<WalletStack> {
                             curve: EsokMotion.settle,
                             child: WalletSurface(
                               stacked: true,
+                              finish: finish,
                               tilt: held
                                   ? const Offset(-.22, .18)
                                   : Offset.zero,

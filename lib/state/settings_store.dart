@@ -41,6 +41,14 @@ class SettingsStore extends ChangeNotifier {
   static const defaultAiModel = 'gemini-3.5-flash';
 
   ThemeMode _themeMode = ThemeMode.system;
+  bool _billAlerts = true;
+  bool get billAlerts => _billAlerts;
+  Future<void> setBillAlerts(bool value) async {
+    await (await SharedPreferences.getInstance()).setBool('bill_alerts', value);
+    _billAlerts = value;
+    notifyListeners();
+  }
+
   bool _leadEnabled = true;
   int _leadMinutes = 60;
   bool _hideAmounts = false;
@@ -67,6 +75,19 @@ class SettingsStore extends ChangeNotifier {
       _walletArt[id] = value;
       await prefs.setString('wallet_art_$id', value);
     }
+    notifyListeners();
+  }
+
+  String? _favoriteWallet;
+  String? get favoriteWallet => _favoriteWallet;
+  Future<void> setFavoriteWallet(String? id) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (id == null) {
+      await prefs.remove('favorite_wallet');
+    } else {
+      await prefs.setString('favorite_wallet', id);
+    }
+    _favoriteWallet = id;
     notifyListeners();
   }
 
@@ -166,8 +187,10 @@ class SettingsStore extends ChangeNotifier {
       default:
         _themeMode = ThemeMode.system;
     }
+    _billAlerts = prefs.getBool('bill_alerts') ?? true;
     _leadEnabled = prefs.getBool(_leadEnabledKey) ?? true;
     _leadMinutes = prefs.getInt(_leadMinutesKey) ?? 60;
+    _favoriteWallet = prefs.getString('favorite_wallet');
     _lastWallet = prefs.getString('last_wallet');
     _walletLayout =
         WalletLayout.values

@@ -14,14 +14,62 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    private var walletMotion: WalletMotion? = null
     private var moneyInbox: MoneyInboxBridge? = null
     private var receiptInbox: ReceiptInboxBridge? = null
     private var agendaReminders: AgendaReminderBridge? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false)
         // A completed import lives on disk across Activity and process recreation.
-        if (savedInstanceState == null) receiptInbox?.accept(intent)
+        if (savedInstanceState == null) {
+            receiptInbox?.accept(intent)
+            val app = applicationContext
+            java.util.concurrent.Executors.newSingleThreadExecutor().apply {
+                execute { publishShortcuts(app) }
+                shutdown()
+            }
+        }
+    }
+
+    // Some launchers keep a live surface during Overview even when task
+    // screenshots are disabled. Cover it on loss of focus, before onStop.
+    private var privacyCover: android.view.View? = null
+
+    private fun coverWindow() {
+        if (privacyCover != null || isFinishing || isDestroyed) return
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        val cover = android.view.View(this).apply {
+            val night = resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK
+            setBackgroundColor(if (night == android.content.res.Configuration.UI_MODE_NIGHT_YES)
+                android.graphics.Color.BLACK else android.graphics.Color.rgb(241, 242, 246))
+            importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        privacyCover = cover
+        addContentView(cover, android.view.ViewGroup.LayoutParams(-1, -1))
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            privacyCover?.let { (it.parent as? android.view.ViewGroup)?.removeView(it) }
+            privacyCover = null
+            window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            coverWindow()
+        }
+    }
+
+    override fun onPause() {
+        coverWindow()
+        walletMotion?.pause()
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        walletMotion?.resume()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -32,6 +80,7 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
+        walletMotion = WalletMotion(this, flutterEngine.dartExecutor.binaryMessenger)
         moneyInbox = MoneyInboxBridge(this, flutterEngine.dartExecutor.binaryMessenger)
         UpdateBridge(this, flutterEngine.dartExecutor.binaryMessenger)
         receiptInbox = ReceiptInboxBridge(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
@@ -42,6 +91,10 @@ class MainActivity : FlutterActivity() {
             "esok/settings",
         ).setMethodCallHandler { call, result ->
             when (call.method) {
+                "syncBills" -> {
+                    BillReminderReceiver.sync(this)
+                    result.success(null)
+                }
                 "openNotificationSettings" -> {
                     try {
                         val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -142,6 +195,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        walletMotion?.dispose()
+        walletMotion = null
         moneyInbox?.dispose()
         moneyInbox = null
         receiptInbox?.dispose()

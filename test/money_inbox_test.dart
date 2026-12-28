@@ -1,13 +1,16 @@
 import 'dart:convert';
 
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/services.dart' show SystemChannels;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:jadwal/data/account.dart';
+import 'package:jadwal/data/category.dart';
 import 'package:jadwal/data/money_transaction.dart';
 import 'package:jadwal/state/money_inbox.dart';
 import 'package:jadwal/state/money_store.dart';
 import 'package:jadwal/state/settings_store.dart';
+import 'package:jadwal/ui/money_icon_catalog.dart';
 import 'package:jadwal/ui/wallet_deck.dart';
 import 'package:jadwal/ui/wallet_surface.dart';
 import 'package:material_ui/material_ui.dart';
@@ -17,6 +20,35 @@ import 'package:shared_preferences/shared_preferences.dart';
 class _Ledger extends Fake with ChangeNotifier implements MoneyStore {
   final rows = <MoneyTransaction>[];
   int balanceReads = 0, monthReads = 0;
+  int importBatches = 0;
+  bool failImport = false;
+
+  @override
+  Future<void> addImports(List<MoneyTransaction> transactions) async {
+    importBatches++;
+    if (failImport) throw StateError('write failed');
+    rows.addAll(transactions);
+  }
+
+  @override
+  List<MoneyCategory> get expenseCategories => const [
+    MoneyCategory(
+      id: 'food',
+      name: 'Makan',
+      kind: 'expense',
+      sortOrder: 0,
+      archived: false,
+      createdAt: 0,
+    ),
+  ];
+
+  @override
+  Future<bool> undoImport(String id) async {
+    final n = rows.length;
+    rows.removeWhere((tx) => tx.id == id && tx.autoImported);
+    return rows.length < n;
+  }
+
   int _balance = 12500;
 
   void updateBalance(int amount) {
@@ -45,12 +77,25 @@ class _Ledger extends Fake with ChangeNotifier implements MoneyStore {
   }
 
   @override
+  Future<void> updateTransaction(MoneyTransaction transaction) async {
+    rows[rows.indexWhere((r) => r.id == transaction.id)] = transaction;
+  }
+
+  @override
   List<Account> get activeAccounts => const [
     Account(
       id: 'a',
       name: 'Gaji',
       type: 'bank',
       sortOrder: 0,
+      archived: false,
+      createdAt: 0,
+    ),
+    Account(
+      id: 'b',
+      name: 'GoPay',
+      type: 'ewallet',
+      sortOrder: 1,
       archived: false,
       createdAt: 0,
     ),
@@ -99,7 +144,7 @@ void main() {
         case 'read':
           return {
             'granted': granted,
-            'sources': {'BRImo': 'a', 'Gmail': ''},
+            'sources': {'BRImo': 'a', 'GoPay': 'b', 'Gmail': ''},
             'entries': jsonEncode(entries),
           };
         case 'finish':
@@ -120,11 +165,63 @@ void main() {
     messenger.setMockMethodCallHandler(MoneyInbox.channel, null);
     inbox.dispose();
   });
+  test(
+    'an exact merchant learns a manual category, and undo survives a refresh',
+    () async {
+      const key =
+          '7411dae0d6496adbdd83ccf6ff9278e1e1c1f159ed9c359f2f8447c39771dae9';
+      store.rows.add(
+        const MoneyTransaction(
+          id: 'manual',
+          amount: 25000,
+          kind: 'expense',
+          accountId: 'a',
+          categoryId: 'food',
+          date: '2026-12-01',
+          createdAt: 1,
+          note: "McDonald's",
+        ),
+      );
+      entries.add({...entry('merchant'), 'merchantKey': key});
+      inbox.attach(store);
+      await inbox.refresh();
+      expect(inbox.failed, isFalse);
+      final tx = store.rows.last;
+      expect(tx.categoryId, 'food');
+      expect(tx.merchantKey, key);
+      expect(tx.autoImported, isTrue);
+      expect(inbox.imported.value?.id, tx.id);
+      expect(await inbox.undoImport(tx.id), isTrue);
+      expect(await inbox.undoImport(tx.id), isFalse);
+      await inbox.refresh();
+      expect(store.rows.single.id, 'manual');
+      expect(inbox.imported.value, isNull);
+    },
+  );
+
+  test('a failed import leaves notices pending for a single retry', () async {
+    store.failImport = true;
+    entries.addAll([entry('x'), entry('y', amount: 52333)]);
+    inbox.attach(store);
+    await inbox.refresh();
+    expect(inbox.failed, isTrue);
+    expect(entries, hasLength(2));
+    expect(store.rows, isEmpty);
+    expect(inbox.imported.value, isNull);
+    store.failImport = false;
+    await inbox.refresh();
+    expect(inbox.failed, isFalse);
+    expect(entries, isEmpty);
+    expect(store.rows, hasLength(2));
+    expect(inbox.imported.value?.id, 'notice-y');
+  });
+
   test('serializes listener events, keeps date and never replays an acknowledged ID', () async {
     entries.addAll([entry('1'), entry('2', amount: 85000, kind: 'income')]);
     inbox.attach(store);
     await Future.wait([inbox.refresh(), inbox.refresh()]);
     expect(inbox.failed, isFalse);
+    expect(store.importBatches, 1);
     expect(store.rows.map((t) => t.kind), ['expense', 'income']);
     expect(store.rows.first.time, '13:35');
     expect(store.rows.first.date, '2026-12-28');
@@ -160,6 +257,83 @@ void main() {
       expect(entries, isEmpty);
     },
   );
+  test(
+    'one confirmation consolidates opposite notices across mapped wallets',
+    () async {
+      entries.addAll([
+        entry('bank'),
+        entry(
+          'topup',
+          kind: 'income',
+          source: 'GoPay',
+          wallet: 'b',
+          review: true,
+        ),
+      ]);
+      inbox.attach(store);
+      await inbox.refresh();
+      expect(store.rows, isEmpty);
+      final pair = inbox.matches['notice-bank']!;
+      expect(pair.posted, isFalse);
+      await Future.wait([
+        inbox.confirmTransfer(pair),
+        inbox.confirmTransfer(pair),
+      ]);
+      expect(inbox.failed, isFalse);
+      expect(store.rows.single.isTransfer, isTrue);
+      expect(store.rows.single.accountId, 'a');
+      expect(store.rows.single.toAccountId, 'b');
+      expect(entries, isEmpty);
+    },
+  );
+  test('a late second notice converts the imported transaction only on confirmation', () async {
+    entries.add(entry('debit'));
+    inbox.attach(store);
+    await inbox.refresh();
+    expect(store.rows.single.isExpense, isTrue);
+    entries.add(entry('credit', kind: 'income', source: 'GoPay', wallet: 'b'));
+    await inbox.refresh();
+    final pair = inbox.matches['notice-credit']!;
+    expect(pair.posted, isTrue);
+    expect(store.rows.single.isExpense, isTrue);
+    await inbox.confirmTransfer(pair);
+    expect(store.rows.single.id, 'notice-debit');
+    expect(store.rows.single.isTransfer, isTrue);
+    expect(store.rows.single.toAccountId, 'b');
+  });
+  test('ambiguous and untrusted transfer candidates stay separate', () {
+    final a = entry('a');
+    final b = entry('b', kind: 'income', source: 'GoPay', wallet: 'b');
+    for (final rows in [
+      [a, b, entry('third')],
+      [
+        a,
+        {...b, 'at': (b['at'] as int) + 120001},
+      ],
+      [
+        a,
+        {...b, 'source': 'Gmail'},
+      ],
+      [
+        a,
+        {...b, 'wallet': 'a'},
+      ],
+      [
+        a,
+        {...b, 'amount': 1},
+      ],
+    ]) {
+      expect(
+        transferMatches(
+          rows.map(MoneyNotice.fromJson).toList(),
+          [],
+          {'BRImo': 'a', 'GoPay': 'b', 'Gmail': 'b'},
+          {'a', 'b'},
+        ),
+        isEmpty,
+      );
+    }
+  });
   test('revoked access holds pending events', () async {
     granted = false;
     entries.add(entry('pending'));
@@ -168,12 +342,33 @@ void main() {
     expect(store.rows, isEmpty);
     expect(inbox.pending, hasLength(1));
   });
+  test('one choice per brand keeps legacy selections on renamed wallets', () {
+    expect(WalletArt.bca.label, 'BCA');
+    expect(WalletArt.mandiri.label, 'Mandiri');
+    expect(WalletArt.jago.label, 'Jago');
+    for (final old in const {
+      'bcaGold': WalletArt.bca,
+      'bcaPlatinum': WalletArt.bca,
+      'mandiriPriority': WalletArt.mandiri,
+      'jagoDigital': WalletArt.jago,
+    }.entries) {
+      expect(WalletArt.values.map((art) => art.name), isNot(contains(old.key)));
+      expect(WalletArt.of(store.activeAccounts.first, old.key), old.value);
+    }
+  });
   test('card recognition prioritizes payment products over the bank name', () {
+    expect(WalletArt.recognize('BCA Platinum'), WalletArt.bca);
+    expect(WalletArt.recognize('Jago Digital'), WalletArt.jago);
+    expect(WalletArt.recognize('Mandiri Prioritas'), WalletArt.mandiri);
     expect(WalletArt.recognize('BCA Flazz'), WalletArt.flazz);
     expect(WalletArt.recognize('Mandiri e-money'), WalletArt.emoney);
     expect(WalletArt.recognize('blu by BCA Digital'), WalletArt.blu);
     expect(WalletArt.recognize('Livin’'), WalletArt.mandiri);
     expect(WalletArt.recognize('GoPay utama'), WalletArt.gopay);
+    expect(WalletArt.recognize('Go-Pay'), WalletArt.gopay);
+    expect(WalletArt.recognize('bluDebit'), WalletArt.blu);
+    expect(WalletArt.recognize('BNI TapCash'), WalletArt.tapcash);
+    expect(WalletArt.recognize('BRI BRIZZI'), WalletArt.brizzi);
     expect(WalletArt.recognize('Gaji'), isNull);
   });
   test(
@@ -237,6 +432,140 @@ void main() {
       expect(transform, findsNothing);
     },
   );
+  test('balance ink contrasts with the base of each card in both themes', () {
+    for (final art in WalletArt.values) {
+      for (final brightness in Brightness.values) {
+        final base = art.palette(brightness).start.computeLuminance();
+        final ink = art.ink.computeLuminance();
+        final ratio = (base + .05) / (ink + .05);
+        expect(
+          ratio > 1 ? ratio : 1 / ratio,
+          greaterThanOrEqualTo(4.5),
+          reason: art.label,
+        );
+      }
+    }
+  });
+
+  testWidgets('wallet designs paint at phone width and respect custom icons', (
+    tester,
+  ) async {
+    store.updateBalance(1234567890);
+    Future<void> paint(WalletArt art, {String? icon}) async {
+      final account = Account(
+        id: art.name,
+        name: art.label,
+        type: 'bank',
+        sortOrder: 0,
+        archived: false,
+        createdAt: 0,
+        iconKey: icon,
+      );
+      await tester.pumpWidget(
+        ChangeNotifierProvider<MoneyStore>.value(
+          value: store,
+          child: MaterialApp(
+            theme: ThemeData.dark(),
+            home: Scaffold(
+              body: Center(
+                child: SizedBox(
+                  width: 320,
+                  child: WalletStack(
+                    store: store,
+                    accounts: [account],
+                    hidden: false,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: art.name);
+      expect(find.text(art.label), findsOneWidget);
+    }
+
+    for (final art in WalletArt.values) {
+      if (art.aliases.isEmpty) continue;
+      expect(WalletArt.recognize(art.label), art);
+      await paint(art);
+    }
+    await paint(WalletArt.gopay);
+    expect(find.byType(WalletIconView), findsNothing);
+    await paint(WalletArt.gopay, icon: 'savings');
+    expect(find.byType(WalletIconView), findsOneWidget);
+    expect(find.byIcon(Icons.savings_outlined), findsOneWidget);
+  });
+
+  test('night palettes brighten the edge and keep white balances readable', () {
+    for (final art in WalletArt.values) {
+      final day = art.palette(Brightness.light);
+      final night = art.palette(Brightness.dark);
+      expect(day, (start: art.start, end: art.end, accent: art.accent));
+      if (const {
+        WalletArt.gopay,
+        WalletArt.digital,
+        WalletArt.cash,
+        WalletArt.bank,
+      }.contains(art)) {
+        final contrast = 1.05 / (night.start.computeLuminance() + .05);
+        expect(contrast, greaterThanOrEqualTo(4.5), reason: art.name);
+        expect(
+          night.end.computeLuminance(),
+          greaterThan(day.end.computeLuminance()),
+          reason: art.name,
+        );
+      } else {
+        expect(night, day, reason: art.name);
+      }
+    }
+  });
+
+  testWidgets(
+    'resting cards retain their pigment when switching to dark mode',
+    (tester) async {
+      const capture = ValueKey('card-color');
+      final base = WalletArt.gopay.palette(Brightness.dark).start;
+      Future<int?> sample(Brightness brightness) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ThemeData(brightness: brightness),
+            home: Center(
+              child: RepaintBoundary(
+                key: capture,
+                child: SizedBox(
+                  width: 200,
+                  height: 126,
+                  child: WalletSurface(child: ColoredBox(color: base)),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final boundary = tester.renderObject<RenderRepaintBoundary>(
+          find.byKey(capture),
+        );
+        return tester.runAsync(() async {
+          final image = await boundary.toImage();
+          try {
+            final rgba = (await image.toByteData())!;
+            return rgba.getUint32((20 * image.width + 30) * 4) >> 8;
+          } finally {
+            image.dispose();
+          }
+        });
+      }
+
+      final pigment = base.toARGB32() & 0xffffff;
+      final lit = await sample(Brightness.light);
+      expect(lit, isNotNull);
+      expect(lit, isNot(pigment));
+      expect(await sample(Brightness.dark), pigment);
+    },
+  );
+
   testWidgets(
     'ID-1 ratio stays fixed for a single wallet and carousel at different widths',
     (tester) async {
@@ -449,6 +778,90 @@ void main() {
     expect(alpha('stack-DANA'), 1);
     expect(alpha('stack-Jago'), 1);
   });
+
+  for (final hidden in [false, true]) {
+    testWidgets('daily spending chart follows amount privacy hidden=$hidden', (
+      tester,
+    ) async {
+      store.rows.add(
+        const MoneyTransaction(
+          id: 'day',
+          amount: 14500,
+          kind: 'expense',
+          accountId: 'DANA',
+          date: '2026-12-28',
+          createdAt: 1,
+        ),
+      );
+      await stack(tester, hidden: hidden);
+      await tester.tapAt(
+        tester.getTopLeft(find.byKey(const ValueKey('stack-DANA'))) +
+            const Offset(62, 19),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Catat transaksi'), findsOneWidget);
+      await tester.tap(find.byTooltip('Balik kartu'));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('wallet-days')),
+        hidden ? findsNothing : findsOneWidget,
+      );
+      await tester.tap(find.byTooltip('Tutup'));
+      await tester.pumpAndSettle();
+    });
+  }
+  test('favorite wallet and alert settings survive restart', () async {
+    SharedPreferences.setMockInitialValues({});
+    final settings = SettingsStore();
+    await settings.setBillAlerts(false);
+    await settings.setFavoriteWallet('favorite');
+    final restored = SettingsStore();
+    await restored.init();
+    expect(restored.billAlerts, isFalse);
+    expect(restored.favoriteWallet, 'favorite');
+    await restored.setFavoriteWallet(null);
+    expect(restored.favoriteWallet, isNull);
+  });
+
+  for (final flipped in [false, true]) {
+    testWidgets('one 3D card flies to activity and back (flipped=$flipped)', (
+      tester,
+    ) async {
+      await stack(tester, hidden: false);
+      await tester.tapAt(
+        tester.getTopLeft(find.byKey(const ValueKey('stack-DANA'))) +
+            const Offset(65, 18),
+      );
+      await tester.pumpAndSettle();
+      if (flipped) {
+        await tester.tap(find.byTooltip('Balik kartu'));
+        await tester.pumpAndSettle();
+      }
+
+      final flying = find.byWidgetPredicate(
+        (w) => w is WalletSurface && w.lift > 0 && w.lift < 1,
+      );
+      Future<void> verifyFlight() async {
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(flying, findsOneWidget);
+        final size = tester.getSize(flying);
+        expect(size.width / size.height, closeTo(WalletSize.aspect, .002));
+        await tester.pumpAndSettle();
+        expect(flying, findsNothing);
+      }
+
+      await tester.tap(find.byKey(const ValueKey('inspect-card')));
+      await verifyFlight();
+      expect(find.textContaining('Aktivitas ·'), findsOneWidget);
+      await tester.pageBack();
+      await verifyFlight();
+      expect(find.byTooltip('Tutup'), findsOneWidget);
+      expect(find.text('Masuk'), flipped ? findsOneWidget : findsNothing);
+      await tester.tap(find.byTooltip('Tutup'));
+      await tester.pumpAndSettle();
+    });
+  }
 
   testWidgets('motion reuses financial data and store updates refresh it', (
     tester,

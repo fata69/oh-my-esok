@@ -173,14 +173,47 @@ class _BackupOnPauseState extends State<_BackupOnPause>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    MoneyInbox.instance.imported.addListener(_showImport);
     MoneyInbox.instance.attach(context.read<MoneyStore>());
   }
 
   @override
   void dispose() {
+    MoneyInbox.instance.imported.removeListener(_showImport);
     MoneyInbox.instance.detach();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  void _showImport() {
+    final tx = MoneyInbox.instance.imported.value;
+    if (tx == null || !mounted) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || MoneyInbox.instance.imported.value != tx) return;
+      final messenger = ScaffoldMessenger.of(context);
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('${tx.note} tersimpan'),
+          duration: const Duration(seconds: 6),
+          persist: false,
+          action: SnackBarAction(
+            label: 'Urungkan',
+            onPressed: () async {
+              final ok = await MoneyInbox.instance.undoImport(tx.id);
+              if (mounted && !ok) {
+                messenger.showSnackBar(
+                  const SnackBar(
+                    content: Text(
+                      'Transaksi tidak bisa diurungkan. Cek riwayat.',
+                    ),
+                  ),
+                );
+              }
+            },
+          ),
+        ),
+      );
+    });
   }
 
   @override

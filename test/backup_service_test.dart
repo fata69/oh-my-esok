@@ -91,6 +91,38 @@ Future<BackupData> _parse(Map<String, Object?> json) =>
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('optional reminder and merchant fields survive backup without changing older defaults', () async {
+    const key =
+        '7411dae0d6496adbdd83ccf6ff9278e1e1c1f159ed9c359f2f8447c39771dae9';
+    final backup = await _parse(
+      _backup(
+        tasks: [
+          {..._task, 'important': true, 'persistent': true},
+          {..._task, 'id': 'task-2'},
+        ],
+        accounts: [_account],
+        categories: [_category],
+        transactions: [
+          {
+            ..._transaction('notice-new'),
+            'merchantKey': key,
+            'autoImported': true,
+          },
+          _transaction('old'),
+        ],
+      ),
+    );
+    final copy = await _parse(BackupService.toJsonMap(backup));
+    expect(copy.tasks.first.important, isTrue);
+    expect(copy.tasks.first.persistent, isTrue);
+    expect(copy.tasks.last.important, isFalse);
+    expect(copy.tasks.last.persistent, isFalse);
+    expect(copy.transactions.first.merchantKey, key);
+    expect(copy.transactions.first.autoImported, isTrue);
+    expect(copy.transactions.last.merchantKey, isNull);
+    expect(copy.transactions.last.autoImported, isFalse);
+  });
+
   test(
     'v5 backups retain selected icons and accept missing or null keys',
     () async {
@@ -187,8 +219,12 @@ void main() {
         'ALTER TABLE tasks ADD COLUMN series_id TEXT',
         'ALTER TABLE tasks ADD COLUMN repeat_until TEXT',
         'ALTER TABLE tasks ADD COLUMN is_skipped INTEGER NOT NULL DEFAULT 0',
+        'ALTER TABLE tasks ADD COLUMN important INTEGER NOT NULL DEFAULT 0',
+        'ALTER TABLE tasks ADD COLUMN persistent INTEGER NOT NULL DEFAULT 0',
+        'ALTER TABLE transactions ADD COLUMN merchant_key TEXT',
+        'ALTER TABLE transactions ADD COLUMN auto_import INTEGER NOT NULL DEFAULT 0',
       ]);
-      expect(sql, contains('PRAGMA user_version = 8'));
+      expect(sql, contains('PRAGMA user_version = 9'));
       expect(
         sql.any((s) => s.toString().contains('CREATE TABLE day_notes')),
         isTrue,

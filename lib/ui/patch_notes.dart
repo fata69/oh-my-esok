@@ -31,6 +31,18 @@ class PatchNotesSheet extends StatelessWidget {
 
   static const _releases = [
     (
+      version: '0.1.0-preview.17',
+      date: '28 Des 2026',
+      notes: [
+        'Ketik “rapat 30 menit lagi” atau “gym setiap Senin jam 5 sore”. Tandai tugas penting dengan bendera.',
+        'Tunda pengingat 10 menit, 30 menit, 1 jam, atau sampai besok pukul 08.00. Aktifkan lonceng untuk mengulang tiap 15 menit sampai selesai.',
+        'Geser baris dari sisi kanan untuk mengubah agenda atau transaksi. Tekan lama ikon aplikasi untuk langsung menambah tugas atau transaksi.',
+        'Ganti dompet langsung dari widget. Kartu punya warna baru dan bergerak saat kamu membuka aktivitasnya.',
+        'Kategori mengikuti riwayat merchant. Impor otomatis bisa diurungkan dari Notifikasi transaksi.',
+        'Lihat ringkasan 7 hari di Laporan dan cek kemungkinan langganan di Sampai Gajian.',
+      ],
+    ),
+    (
       version: '0.1.0-preview.16',
       date: '28 Des 2026',
       notes: [

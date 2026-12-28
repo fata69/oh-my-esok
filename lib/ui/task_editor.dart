@@ -58,6 +58,10 @@ class _TaskEditorSheetState extends State<TaskEditorSheet> {
   late DateTime _date;
   String? _time;
   late TaskRepeatRule _repeat;
+  late QuickAddResult _parsed;
+  late bool _important;
+  late bool _persistent;
+  String _lastTitle = '';
   bool get _dateLocked => widget.scope != null;
   bool get _canChangeRepeat => widget.scope != TaskEditScope.occurrence;
 
@@ -70,6 +74,10 @@ class _TaskEditorSheetState extends State<TaskEditorSheet> {
     _notesFocus = FocusNode()..addListener(_onNotesFocusChanged);
     _date = widget.task?.date ?? dateOnly(widget.initialDate);
     _time = widget.task?.scheduledTime;
+    _important = widget.task?.important ?? false;
+    _persistent = widget.task?.persistent ?? false;
+    _lastTitle = _titleController.text;
+    _parsed = QuickAddResult(title: _lastTitle, date: _date);
     _repeat = TaskRepeatRule.fromWeekdays(
       widget.task?.repeatWeekdays ?? [],
       _date,
@@ -88,7 +96,44 @@ class _TaskEditorSheetState extends State<TaskEditorSheet> {
     super.dispose();
   }
 
-  void _onTitleChanged() => setState(() {});
+  void _onTitleChanged() {
+    final text = _titleController.text;
+    // Keep relative times fixed while the keyboard selection or focus changes.
+    if (text == _lastTitle) return;
+    _lastTitle = text;
+    setState(() {
+      _parsed = text == widget.task?.title
+          ? QuickAddResult(title: text, date: _date)
+          : parseQuickAdd(
+              text,
+              initialDate: _date,
+              allowDate: !_dateLocked,
+              allowRepeat: _canChangeRepeat,
+            );
+    });
+  }
+
+  TaskRepeatRule get _effectiveRepeat => _parsed.repeatWeekdays.isEmpty
+      ? _repeat
+      : TaskRepeatRule.fromWeekdays(_parsed.repeatWeekdays, _parsed.date);
+
+  void _acceptQuickAdd() {
+    final parsed = _parsed;
+    if (!parsed.dateFound && !parsed.timeFound && parsed.repeatWeekdays.isEmpty) {
+      return;
+    }
+    setState(() {
+      if (parsed.dateFound) _date = parsed.date;
+      if (parsed.timeFound) _time = parsed.time;
+      _repeat = _effectiveRepeat;
+      _lastTitle = parsed.title.isEmpty ? _titleController.text : parsed.title;
+      _parsed = QuickAddResult(title: _lastTitle, date: _date);
+      _titleController.value = TextEditingValue(
+        text: _lastTitle,
+        selection: TextSelection.collapsed(offset: _lastTitle.length),
+      );
+    });
+  }
 
   void _onNotesFocusChanged() {
     if (!_notesFocus.hasFocus) return;
@@ -99,14 +144,7 @@ class _TaskEditorSheetState extends State<TaskEditorSheet> {
   }
 
   Future<void> _pickDate() async {
-    final parsed = parseQuickAdd(_titleController.text);
-    if (parsed.dateFound) {
-      _titleController.text = stripDatePhrase(_titleController.text);
-      _titleController.selection = TextSelection.collapsed(
-        offset: _titleController.text.length,
-      );
-      _date = parsed.date;
-    }
+    _acceptQuickAdd();
     final picked = await showDatePicker(
       context: context,
       initialDate: _date,
@@ -122,14 +160,7 @@ class _TaskEditorSheetState extends State<TaskEditorSheet> {
   }
 
   Future<void> _pickTime() async {
-    final parsed = parseQuickAdd(_titleController.text);
-    if (parsed.timeFound) {
-      _titleController.text = stripTimePhrase(_titleController.text);
-      _titleController.selection = TextSelection.collapsed(
-        offset: _titleController.text.length,
-      );
-      _time = parsed.time;
-    }
+    _acceptQuickAdd();
     final initial = _time == null
         ? const TimeOfDay(hour: 9, minute: 0)
         : TimeOfDay(
@@ -145,6 +176,7 @@ class _TaskEditorSheetState extends State<TaskEditorSheet> {
   }
 
   Future<void> _pickRepeat(DateTime date, String? time) async {
+    _acceptQuickAdd();
     FocusScope.of(context).unfocus();
     final picked = await showTaskRepeatPicker(
       context,
@@ -159,18 +191,13 @@ class _TaskEditorSheetState extends State<TaskEditorSheet> {
     final raw = _titleController.text.trim();
     if (raw.isEmpty) return;
 
-    final parsed = parseQuickAdd(raw);
-    final titleDraft = _dateLocked && parsed.dateFound
-        ? parsed.timeFound
-              ? stripTimePhrase(raw).trim()
-              : raw
-        : parsed.title;
-    final title = titleDraft.isEmpty ? raw : titleDraft;
+    final parsed = _parsed;
+    final title = parsed.title.isEmpty ? raw : parsed.title;
     final finalDate = !_dateLocked && parsed.dateFound ? parsed.date : _date;
     final finalTime = parsed.timeFound ? parsed.time : _time;
     final notes = _notesController.text.trim();
     final repeatWeekdays = _canChangeRepeat
-        ? _repeat.weekdaysFor(finalDate)
+        ? _effectiveRepeat.weekdaysFor(finalDate)
         : widget.task!.repeatWeekdays;
     final original = widget.task;
     final task = original == null
@@ -181,6 +208,8 @@ class _TaskEditorSheetState extends State<TaskEditorSheet> {
             scheduledTime: finalTime,
             notes: notes.isEmpty ? null : notes,
             isDone: false,
+            important: _important,
+            persistent: _persistent && finalTime != null,
             createdAt: DateTime.now().millisecondsSinceEpoch,
             repeatWeekdays: repeatWeekdays,
           )
@@ -189,6 +218,8 @@ class _TaskEditorSheetState extends State<TaskEditorSheet> {
             scheduledDate: dateKey(finalDate),
             scheduledTime: finalTime,
             clearTime: finalTime == null,
+            important: _important,
+            persistent: _persistent && finalTime != null,
             notes: notes,
             clearNotes: notes.isEmpty,
             repeatWeekdays: repeatWeekdays,
@@ -234,7 +265,7 @@ class _TaskEditorSheetState extends State<TaskEditorSheet> {
     final colors = EsokColors.of(context);
     final typography = Theme.of(context).textTheme;
     final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
-    final parsed = parseQuickAdd(_titleController.text);
+    final parsed = _parsed;
     final canSave = _titleController.text.trim().isNotEmpty;
     final isEditing = widget.task != null;
     final effectiveDate = !_dateLocked && parsed.dateFound
@@ -286,6 +317,23 @@ class _TaskEditorSheetState extends State<TaskEditorSheet> {
                     style: typography.titleMedium?.copyWith(
                       fontWeight: FontWeight.w600,
                     ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: _important
+                      ? 'Hapus tanda penting'
+                      : 'Tandai penting',
+                  isSelected: _important,
+                  onPressed: () => setState(() => _important = !_important),
+                  icon: Icon(
+                    Icons.outlined_flag_rounded,
+                    size: 22,
+                    color: colors.muted,
+                  ),
+                  selectedIcon: Icon(
+                    Icons.flag_rounded,
+                    size: 22,
+                    color: colors.tint,
                   ),
                 ),
                 IconButton(
@@ -354,16 +402,11 @@ class _TaskEditorSheetState extends State<TaskEditorSheet> {
                     onClear: effectiveTime == null
                         ? null
                         : () {
-                            if (parsed.timeFound) {
-                              _titleController.text = stripTimePhrase(
-                                _titleController.text,
-                              );
-                              _titleController.selection =
-                                  TextSelection.collapsed(
-                                    offset: _titleController.text.length,
-                                  );
-                            }
-                            setState(() => _time = null);
+                            _acceptQuickAdd();
+                            setState(() {
+                              _time = null;
+                              _persistent = false;
+                            });
                           },
                   ),
                 ),
@@ -374,16 +417,31 @@ class _TaskEditorSheetState extends State<TaskEditorSheet> {
                 padding: const EdgeInsets.only(top: 10, left: 4),
                 child: Row(
                   children: [
-                    Icon(
-                      Icons.notifications_none_rounded,
-                      size: 18,
-                      color: colors.muted,
+                    IconButton(
+                      tooltip: _persistent
+                          ? 'Matikan pengingat berulang'
+                          : 'Ingatkan tiap 15 menit sampai selesai',
+                      isSelected: _persistent,
+                      icon: Icon(
+                        Icons.notifications_none_rounded,
+                        size: 21,
+                        color: colors.muted,
+                      ),
+                      selectedIcon: Icon(
+                        Icons.notifications_active_rounded,
+                        size: 21,
+                        color: colors.tint,
+                      ),
+                      onPressed: () =>
+                          setState(() => _persistent = !_persistent),
                     ),
-                    const SizedBox(width: 6),
+                    const SizedBox(width: 4),
                     Expanded(
                       child: Text(
                         !alarm.isAfter(now)
                             ? 'Jam ini sudah lewat. Tidak ada pengingat untuk tanggal ini.'
+                            : _persistent
+                            ? 'Tiap 15 menit mulai ${timeText(effectiveTime!)} sampai selesai'
                             : early != null && early.isAfter(now)
                             ? 'Pengingat ${alarmLabel(early)} dan ${timeText(effectiveTime!)}'
                             : 'Pengingat pukul ${timeText(effectiveTime!)}',
@@ -398,8 +456,8 @@ class _TaskEditorSheetState extends State<TaskEditorSheet> {
             if (_canChangeRepeat) ...[
               const SizedBox(height: 10),
               _RepeatField(
-                summary: _repeat.summary(effectiveDate, compact: true),
-                accessibilitySummary: _repeat.summary(effectiveDate),
+                summary: _effectiveRepeat.summary(effectiveDate, compact: true),
+                accessibilitySummary: _effectiveRepeat.summary(effectiveDate),
                 onTap: () => _pickRepeat(effectiveDate, effectiveTime),
               ),
             ],

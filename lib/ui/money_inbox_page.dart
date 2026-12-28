@@ -73,6 +73,51 @@ class _MoneyInboxPageState extends State<MoneyInboxPage> {
   }
 
   Future<void> _review(BuildContext context, MoneyNotice notice) async {
+    final inbox = MoneyInbox.instance;
+    final match = inbox.matches[notice.id];
+    if (match != null) {
+      final a = match.notice, b = match.other;
+      final from = a.kind == 'expense' ? a : b, to = a.kind == 'income' ? a : b;
+      final store = context.read<MoneyStore>();
+      final amount = context.amountsHidden ? '••••••' : rupiahText(a.amount);
+      final answer = await showModalBottomSheet<bool>(
+        context: context,
+        useSafeArea: true,
+        showDragHandle: true,
+        builder: (ctx) => SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                title: Text(
+                  '${store.accountName(from.wallet)} → ${store.accountName(to.wallet)}',
+                ),
+                subtitle: Text('$amount · ${timeText(from.draft.time)}'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.swap_horiz_rounded),
+                title: Text(
+                  match.posted
+                      ? 'Ubah catatan menjadi transfer'
+                      : 'Catat sebagai satu transfer',
+                ),
+                onTap: () => Navigator.pop(ctx, true),
+              ),
+              ListTile(
+                leading: const Icon(Icons.edit_outlined),
+                title: const Text('Periksa transaksi ini saja'),
+                onTap: () => Navigator.pop(ctx, false),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (answer == null || !context.mounted) return;
+      if (answer) {
+        await inbox.confirmTransfer(match);
+        return;
+      }
+    }
     final saved = await Navigator.of(context).push<String>(
       EsokMotion.route<String>((_) => TxEditorPage(suggestion: notice.draft)),
     );
@@ -86,6 +131,7 @@ class _MoneyInboxPageState extends State<MoneyInboxPage> {
     final colors = EsokColors.of(context);
     final text = Theme.of(context).textTheme;
     final hidden = context.amountsHidden;
+    final recent = store.recentImports.take(10).toList();
     return Scaffold(
       backgroundColor: colors.canvas,
       appBar: AppBar(title: const Text('Notifikasi transaksi')),
@@ -152,6 +198,46 @@ class _MoneyInboxPageState extends State<MoneyInboxPage> {
                   ),
                   const SizedBox(height: 22),
                 ],
+                if (recent.isNotEmpty) ...[
+                  EsokContentGroup(
+                    children: [
+                      ExpansionTile(
+                        title: const Text('Tersimpan otomatis'),
+                        shape: const Border(),
+                        collapsedShape: const Border(),
+                        children: [
+                          for (final tx in recent)
+                            ListTile(
+                              title: Text(
+                                hidden
+                                    ? '••••••'
+                                    : '${tx.isExpense ? '−' : '+'}${rupiahText(tx.amount)}',
+                              ),
+                              subtitle: Text(
+                                '${store.accountName(tx.accountId)} · ${shortDateTitle(DateTime.parse(tx.date))} ${timeText(tx.time)}',
+                              ),
+                              trailing: IconButton(
+                                icon: const Icon(Icons.undo_rounded),
+                                tooltip: 'Urungkan impor',
+                                onPressed: () async {
+                                  final ok = await inbox.undoImport(tx.id);
+                                  if (!context.mounted) return;
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        ok ? 'Impor diurungkan' : 'Cek riwayat transaksi. Impor tidak bisa diurungkan.',
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+                ],
                 Text('Sumber transaksi', style: text.titleMedium),
                 const SizedBox(height: 6),
                 Text(
@@ -176,7 +262,7 @@ class _MoneyInboxPageState extends State<MoneyInboxPage> {
                   ),
                 const SizedBox(height: 10),
                 Text(
-                  'Pilih “Oh My Esok · Transaksi” di setelan Android. Saat aplikasi dibuka, transaksi yang jelas masuk ke riwayat tanpa kategori. Gmail, transfer, dan kemungkinan duplikat perlu dicek. Ketuk transaksi di riwayat untuk mengubah atau menghapusnya.',
+                  'Kategori mengikuti pilihanmu untuk merchant yang sama. Gmail, transfer, dan kemungkinan duplikat perlu dicek.',
                   style: text.bodySmall,
                 ),
                 const SizedBox(height: 8),

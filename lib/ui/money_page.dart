@@ -15,7 +15,7 @@ import '../widget/widget_sync.dart';
 import 'action_sheet.dart';
 import 'calendar_sheet.dart';
 import 'category_icon.dart';
-import 'items_sheet.dart';
+import 'transaction_actions.dart';
 import 'manage_accounts.dart';
 import 'money_icon_catalog.dart';
 import 'month_picker.dart';
@@ -23,121 +23,26 @@ import 'payday_page.dart';
 import 'tab_layout.dart';
 import 'motion.dart';
 import 'theme.dart';
-import 'tx_editor_page.dart';
 import 'wallet_deck.dart';
 
 class MoneyPage extends StatefulWidget {
   const MoneyPage({super.key});
 
   static Future<void> createTransaction(BuildContext context) =>
-      _openEditor(context, initialDate: today());
+      TransactionActions.openEditor(context, initialDate: today());
 
   @override
   State<MoneyPage> createState() => _MoneyPageState();
 
-  static Future<void> _openEditor(
-    BuildContext context, {
-    MoneyTransaction? transaction,
-    DateTime? initialDate,
-    bool revealSavedMonth = true,
-  }) async {
-    final store = context.read<MoneyStore>();
-    final saved = await Navigator.of(context).push<String>(
-      EsokMotion.route<String>(
-        (_) => TxEditorPage(transaction: transaction, initialDate: initialDate),
-      ),
-    );
-    if (saved == null || !context.mounted) return;
-    if (revealSavedMonth) await store.setMonth(DateTime.parse(saved));
-    if (!context.mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('Tersimpan di ${shortDateTitle(DateTime.parse(saved))}'),
-      ),
-    );
-  }
-
   static Future<void> openSearchResult(
     BuildContext context,
     MoneyTransaction transaction,
-  ) => _showActions(
+  ) => TransactionActions.show(
     context,
     context.read<MoneyStore>(),
     transaction,
     revealSavedMonth: false,
   );
-
-  static Future<void> _showActions(
-    BuildContext context,
-    MoneyStore store,
-    MoneyTransaction transaction, {
-    bool revealSavedMonth = true,
-  }) async {
-    if (transaction.kind == 'adjustment') return;
-    final action = await showEsokActionSheet<String>(
-      context,
-      title: 'Transaksi',
-      actions: [
-        const EsokSheetAction('edit', 'Ubah', CupertinoIcons.pencil),
-        if (!(context.read<SettingsStore?>()?.hideAmounts ?? false) &&
-            transaction.detail?.trim().isNotEmpty == true)
-          const EsokSheetAction(
-            'items',
-            'Rincian barang',
-            CupertinoIcons.doc_text,
-          ),
-        const EsokSheetAction(
-          'delete',
-          'Hapus',
-          CupertinoIcons.trash,
-          destructive: true,
-        ),
-      ],
-    );
-    if (action == null || !context.mounted) return;
-    if (action == 'edit') {
-      await _openEditor(
-        context,
-        transaction: transaction,
-        revealSavedMonth: revealSavedMonth,
-      );
-      return;
-    }
-    if (action == 'items') {
-      await showModalBottomSheet<void>(
-        context: context,
-        sheetAnimationStyle: EsokMotion.presentation(context),
-        backgroundColor: Colors.transparent,
-        barrierColor: EsokColors.scrim,
-        isScrollControlled: true,
-        builder: (_) =>
-            ItemsSheet(detail: transaction.detail!, total: transaction.amount),
-      );
-      return;
-    }
-    if (action == 'delete') {
-      final confirmed = await showDialog<bool>(
-        context: context,
-        animationStyle: EsokMotion.presentation(context),
-        builder: (dialogContext) => AlertDialog(
-          backgroundColor: EsokColors.of(dialogContext).canvas,
-          title: const Text('Hapus transaksi?'),
-          content: const Text('Transaksi ini akan dihapus permanen.'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('Batal'),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, true),
-              child: const Text('Hapus'),
-            ),
-          ],
-        ),
-      );
-      if (confirmed == true) await store.deleteTransaction(transaction.id);
-    }
-  }
 }
 
 enum _LedgerKind {
@@ -425,7 +330,7 @@ class _MoneyPageState extends State<MoneyPage> {
                 transaction: transaction,
                 store: store,
                 onTap: () =>
-                    MoneyPage._showActions(context, store, transaction),
+                    TransactionActions.show(context, store, transaction),
               ),
             ],
           );
@@ -556,10 +461,11 @@ class _TransactionSearchPageState extends State<_TransactionSearchPage> {
                             first: first,
                             last: last,
                             transaction: transaction,
+                            revealSavedMonth: false,
                             store: store,
                             onTap: () {
                               _focus.unfocus();
-                              MoneyPage._showActions(
+                              TransactionActions.show(
                                 context,
                                 store,
                                 transaction,
@@ -1165,6 +1071,7 @@ class _DayHeader extends StatelessWidget {
 
 class _TransactionRow extends StatelessWidget {
   const _TransactionRow({
+    this.revealSavedMonth = true,
     required this.first,
     required this.last,
     required this.transaction,
@@ -1174,6 +1081,7 @@ class _TransactionRow extends StatelessWidget {
 
   final bool first;
   final bool last;
+  final bool revealSavedMonth;
   final MoneyTransaction transaction;
   final MoneyStore store;
   final VoidCallback onTap;
@@ -1306,7 +1214,13 @@ class _TransactionRow extends StatelessWidget {
       child: Column(
         children: [
           if (!first) const Divider(height: 1, indent: 54, endIndent: 12),
-          row,
+          TransactionActions.swipe(
+            context,
+            store,
+            transaction,
+            revealSavedMonth: revealSavedMonth,
+            child: row,
+          ),
         ],
       ),
     );

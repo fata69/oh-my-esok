@@ -27,6 +27,19 @@ void main() {
         leadMinutes: 15,
       );
 
+  test('only opted-in agenda items pass repeat and priority to Android', () {
+    final now = start.subtract(const Duration(hours: 2));
+    final occurrence = recurring.occurrenceOn('2026-11-23');
+    expect(alarms(occurrence, now).first.containsKey('persistent'), isFalse);
+    final active = alarms(
+      occurrence.copyWith(important: true, persistent: true),
+      now,
+    );
+    expect(active.first['persistent'], isTrue);
+    expect(active.first['important'], isTrue);
+    expect(active.length, 2);
+  });
+
   test('completed occurrence retains two distinct slots for widget undo', () {
     final monday = recurring.occurrenceOn('2026-11-23');
     final tuesday = recurring.occurrenceOn('2026-11-24');

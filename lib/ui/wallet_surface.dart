@@ -11,6 +11,8 @@ abstract final class WalletSize {
   static double depth(double width) => width * .76 / 85.60;
 }
 
+enum CardFinish { glossy, metal, matte, satin }
+
 /// A rounded card with two parallel planes, a lit rim and a reflective coating.
 /// Positive Z is towards the eye. The face stays a live, accessible Flutter UI.
 class WalletSurface extends StatefulWidget {
@@ -21,11 +23,13 @@ class WalletSurface extends StatefulWidget {
     this.interactive = false,
     this.lift = 0,
     this.stacked = false,
+    this.finish = CardFinish.glossy,
   });
   final Widget child;
   final Offset tilt;
   final double lift;
   final bool stacked;
+  final CardFinish finish;
   final bool interactive;
 
   @override
@@ -61,6 +65,7 @@ class _WalletSurfaceState extends State<WalletSurface>
   @override
   Widget build(BuildContext context) {
     final reduced = EsokMotion.reduced(context);
+    final dark = Theme.of(context).brightness == Brightness.dark;
     if (reduced) return widget.child;
     return LayoutBuilder(
       builder: (context, box) {
@@ -95,7 +100,11 @@ class _WalletSurfaceState extends State<WalletSurface>
                 alignment: Alignment.center,
                 transform: matrix,
                 child: CustomPaint(
-                  foregroundPainter: _Coating(angle),
+                  foregroundPainter: _Coating(
+                    angle,
+                    dark: dark,
+                    finish: widget.finish,
+                  ),
                   child: WalletTilt(angle: angle, child: child!),
                 ),
               ),
@@ -176,11 +185,11 @@ class _CardRim extends CustomPainter {
     final shadow = Path()..addPolygon(back, true);
     final elevation = math.max(lift, tilt.distance.clamp(0.0, 1.0));
     // One soft contact shadow instead of two full-card blur passes.
-    canvas.drawPath(
-      shadow.shift(Offset(2 * elevation - tilt.dx * 3, 9 * elevation - 2)),
-      Paint()
-        ..color = Colors.black.withValues(alpha: .14 + .24 * elevation)
-        ..maskFilter = MaskFilter.blur(BlurStyle.normal, 5 + elevation),
+    canvas.drawShadow(
+      shadow.shift(Offset(2 * elevation - tilt.dx * 3, 3 * elevation - 2)),
+      Colors.black.withValues(alpha: .48 + .30 * elevation),
+      2.5 + 6 * elevation,
+      false,
     );
     if (tilt.distance < .001) return;
     final brush = Paint()..isAntiAlias = true;
@@ -225,7 +234,9 @@ class _CardRim extends CustomPainter {
 }
 
 class _Coating extends CustomPainter {
-  const _Coating(this.tilt);
+  const _Coating(this.tilt, {required this.dark, required this.finish});
+  final CardFinish finish;
+  final bool dark;
   final Offset tilt;
   @override
   void paint(Canvas canvas, Size size) {
@@ -234,46 +245,61 @@ class _Coating extends CustomPainter {
       rect,
       Radius.circular(WalletSize.radius(size.width)),
     );
-    // Reflect the view vector about the rotated surface normal. Sample an
-    // overhead strip light and a broad cool light in the reflected direction.
+    // Project the reflected light direction onto the face.
     final nx = math.sin(tilt.dx) * math.cos(tilt.dy);
     final ny = -math.sin(tilt.dy);
     final nz = math.cos(tilt.dx) * math.cos(tilt.dy);
     final rx = 2 * nz * nx, ry = 2 * nz * ny;
-    final center = Alignment(-.72 + rx * 2.3 + ry * .62, -.72 + ry * 2.2);
-    final glint =
-        .065 + .10 * (1 - nz) + .28 * math.min(1.0, tilt.distance * 3);
-    final white = Colors.white.withValues(alpha: glint);
-    final clear = Colors.white.withValues(alpha: 0);
     final brush = Paint();
-    canvas.drawRRect(
-      face,
-      brush
-        ..shader = RadialGradient(
-          center: center,
-          radius: 1.18,
-          colors: [white, clear],
-        ).createShader(rect),
-    );
-    final shift = .92 + rx * .91 + ry * .19;
-    canvas.drawRRect(
-      face,
-      brush
-        ..shader = LinearGradient(
-          begin: Alignment(shift - 1.0, -.92),
-          end: Alignment(shift + 1.0, .92),
-          colors: [
-            clear,
-            clear,
-            Colors.cyanAccent.withValues(alpha: glint * .26),
-            white,
-            clear,
-            white.withValues(alpha: glint * .38),
-            clear,
-          ],
-          stops: const [0, .24, .37, .47, .54, .565, .78],
-        ).createShader(rect),
-    );
+    // Dark mode keeps the ink clear at rest and catches a narrow glint in motion.
+    if (!dark || tilt != Offset.zero) {
+      final (strength, spread, light) = switch (finish) {
+        CardFinish.metal => (1.14, .76, const Color(0xffffe396)),
+        CardFinish.glossy => (1.0, 1.0, Colors.white),
+        CardFinish.matte => (.30, 2.5, Colors.white),
+        CardFinish.satin => (.66, 1.7, const Color(0xffc6ffff)),
+      };
+      final glint =
+          strength *
+          (dark
+              ? .24 * math.min(1.0, tilt.distance * 3)
+              : .065 + .10 * (1 - nz) + .28 * math.min(1.0, tilt.distance * 3));
+      final white = light.withValues(alpha: glint);
+      final clear = Colors.white.withValues(alpha: 0);
+      if (!dark) {
+        canvas.drawRRect(
+          face,
+          brush
+            ..shader = RadialGradient(
+              center: Alignment(-.72 + rx * 2.3 + ry * .62, -.72 + ry * 2.2),
+              radius: 1.18,
+              colors: [white, clear],
+            ).createShader(rect),
+        );
+      }
+      final shift = .92 + rx * .91 + ry * .19;
+      canvas.drawRRect(
+        face,
+        brush
+          ..shader = LinearGradient(
+            begin: Alignment(shift - spread, -.92 * spread),
+            end: Alignment(shift + spread, .92 * spread),
+            colors: [
+              clear,
+              clear,
+              Colors.cyanAccent.withValues(alpha: glint * .26),
+              white,
+              clear,
+              white.withValues(alpha: glint * .38),
+              clear,
+            ],
+            stops: dark
+                ? const [0, .36, .425, .47, .495, .51, .59]
+                : const [0, .24, .37, .47, .54, .565, .78],
+          ).createShader(rect),
+      );
+    }
+
     canvas.drawRRect(
       face.deflate(.55),
       brush
@@ -293,5 +319,6 @@ class _Coating extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_Coating old) => old.tilt != tilt;
+  bool shouldRepaint(_Coating old) =>
+      old.finish != finish || old.tilt != tilt || old.dark != dark;
 }

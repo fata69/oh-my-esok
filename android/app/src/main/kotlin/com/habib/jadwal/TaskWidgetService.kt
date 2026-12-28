@@ -28,7 +28,7 @@ private class TaskWidgetFactory(
         val snapshot = agenda
         val item = snapshot.tasks.getOrNull(position) ?: return row
         val done = item.optBoolean("done")
-        val title = item.optString("title")
+        val title = TaskWidgetProvider.taskLabel(item)
         row.setTextViewText(R.id.task_title, title)
         row.setTextViewText(R.id.task_done_title, TaskWidgetProvider.doneLabel(title))
         row.setDisplayedChild(R.id.task_titles, if (done) 1 else 0)

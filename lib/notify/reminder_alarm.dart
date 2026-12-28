@@ -21,6 +21,8 @@ List<Map<String, Object?>> agendaReminderAlarms(
     'channel': channel,
     'sound': sound,
     'done': task.isDone,
+    if (task.persistent) 'persistent': true,
+    if (task.important) 'important': true,
   };
   final lead = leadMinutes == null
       ? null

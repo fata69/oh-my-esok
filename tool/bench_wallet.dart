@@ -88,6 +88,14 @@ class _Store extends MoneyStore {
 
 Future<void> _wait(int ms) => Future<void>.delayed(Duration(milliseconds: ms));
 
+class _Routes extends NavigatorObserver {
+  int depth = 0;
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) => depth++;
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) => depth--;
+}
+
 Future<void> main() async {
   final binding = WidgetsFlutterBinding.ensureInitialized();
   await initializeDateFormatting('id_ID');
@@ -95,11 +103,13 @@ Future<void> main() async {
   await store.init();
   final key = GlobalKey();
   final nav = GlobalKey<NavigatorState>();
+  final routes = _Routes();
   runApp(
     ChangeNotifierProvider<MoneyStore>.value(
       value: store,
       child: MaterialApp(
         navigatorKey: nav,
+        navigatorObservers: [routes],
         home: Scaffold(
           body: Column(
             mainAxisAlignment: MainAxisAlignment.center,
@@ -137,7 +147,7 @@ Future<void> main() async {
     PointerUpEvent(position: p, pointer: pointer, timeStamp: clock.elapsed),
   );
   final samples = <Map<String, Object>>[];
-  // One warm-up followed by three identical open / drag / flip / close cycles.
+  // One warm-up, then three open / drag / flip / activity / back / close cycles.
   for (int i = 0; i <= 3; i++) {
     final marks = <int>[];
     void mark() => marks.add(dispatcher.frameData.frameNumber);
@@ -175,6 +185,17 @@ Future<void> main() async {
     await _wait(680);
     if (store.months == 0) throw StateError('Card did not flip');
     mark();
+    down(center);
+    up(center);
+    await _wait(720);
+    if (routes.depth != 3) throw StateError('Activity did not open');
+    mark();
+    nav.currentState!.pop();
+    await _wait(720);
+    if (routes.depth != 2) {
+      throw StateError('Activity did not return to inspection');
+    }
+    mark();
     down(const Offset(24, 92));
     up(const Offset(24, 92));
     await _wait(800);
@@ -191,7 +212,11 @@ Future<void> main() async {
   await _wait(1600);
   void emit(Object data) =>
       debugPrintSynchronously('WALLET_BENCH ${jsonEncode(data)}');
-  emit({'hz': dispatcher.views.first.display.refreshRate, 'samples': samples});
+  emit({
+    'hz': dispatcher.views.first.display.refreshRate,
+    'stages': ['open', 'drag', 'flip', 'activity', 'return', 'close'],
+    'samples': samples,
+  });
   for (int i = 0; i < timings.length; i += 16) {
     emit([
       for (final t in timings.skip(i).take(16))

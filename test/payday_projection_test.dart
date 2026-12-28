@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jadwal/data/account.dart';
+import 'package:jadwal/widget/wallet_snapshot.dart';
 import 'package:jadwal/data/money_transaction.dart';
 import 'package:jadwal/data/payday_dao.dart';
 import 'package:jadwal/state/payday_projection.dart';
@@ -34,6 +35,66 @@ PlannedBill _bill(
 );
 
 void main() {
+  test(
+    'bill alerts deduct unpaid occurrences only and isolate each active wallet',
+    () {
+      final plan = PaydayPlan(
+        bills: [
+          _bill('late', 30, '2026-11-12'),
+          _bill('paid', 300, '2026-11-13'),
+          _bill('today', 50, '2026-11-14'),
+          _bill('tomorrow', 21, '2026-11-15'),
+          _bill('other', 20, '2026-11-15', accountId: 'bank'),
+          _bill('removed', 10, '2026-11-12', accountId: 'removed'),
+        ],
+        payments: const [
+          BillPayment(
+            billId: 'paid',
+            dueDate: '2026-11-13',
+            transactionId: '123',
+          ),
+        ],
+      );
+      final alerts = upcomingBills(plan, {
+        'cash': 100,
+        'bank': 20,
+      }, DateTime(2026, 11, 14));
+      expect(alerts.map((v) => v['name']), [
+        'late',
+        'today',
+        'other',
+        'tomorrow',
+      ]);
+      expect(alerts.map((v) => v['short']), [false, false, false, true]);
+      expect(
+        upcomingBills(plan, {
+          'cash': 101,
+        }, DateTime(2026, 11, 14)).last['short'],
+        false,
+      );
+    },
+  );
+  test('a paid monthly bill still has a next occurrence at month end', () {
+    const plan = PaydayPlan(
+      bills: [
+        PlannedBill(
+          id: 'a',
+          name: 'Rent',
+          amount: 100,
+          accountId: 'a',
+          date: '2026-01-31',
+          monthly: true,
+        ),
+      ],
+      payments: [
+        BillPayment(billId: 'a', dueDate: '2026-01-31', transactionId: '1'),
+      ],
+    );
+    final alerts = upcomingBills(plan, {'a': 100}, DateTime(2026, 2, 4));
+    expect(alerts.first['date'], '2026-02-28');
+    expect(alerts.first['short'], false);
+    expect(alerts[1]['date'], '2026-03-31');
+  });
   test('allowance deducts bills and reserve and stops on payday', () {
     final p = PaydayProjection.build(
       PaydayPlan(

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/money_root" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/agenda_widget_bg" android:orientation="vertical"
+    android:padding="8dp">
+    <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
+      <ImageView android:id="@+id/smart_print" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" android:importantForAccessibility="no"/>
+      <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical"
+          android:paddingStart="14dp" android:paddingEnd="8dp">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="48dp" android:gravity="center_vertical" android:orientation="horizontal">
+        <TextView android:id="@+id/smart_name" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:ellipsize="end" android:maxLines="1" android:text="Dompet" android:fontFamily="sans-serif-medium"
+            android:textColor="@color/agenda_widget_muted" android:textSize="14sp" />
+        <ImageView android:id="@+id/smart_switch" android:layout_width="48dp" android:layout_height="48dp"
+            android:contentDescription="@string/widget_next_wallet" android:padding="12dp"
+            android:scaleType="centerInside" android:src="@drawable/widget_switch" />
+        <ImageView android:id="@+id/money_plus" android:layout_width="48dp" android:layout_height="48dp"
+            android:background="@drawable/widget_plus_bg" android:contentDescription="@string/widget_add_transaction"
+            android:padding="12dp" android:scaleType="centerInside" android:src="@drawable/agenda_widget_add"/>
+    </LinearLayout>
+    <TextView android:id="@+id/smart_balance" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+        android:gravity="bottom" android:paddingBottom="12dp" android:textColor="@color/agenda_widget_ink" android:fontFamily="sans-serif-medium"
+        android:autoSizeTextType="uniform" android:autoSizeMinTextSize="12sp" android:autoSizeMaxTextSize="28sp"
+        android:maxLines="1" android:ellipsize="end" android:text="Rp ••••••" android:textSize="24sp" />
+      </LinearLayout>
+    </FrameLayout>
+    <TextView android:paddingStart="8dp" android:id="@+id/smart_next" android:layout_width="match_parent" android:layout_height="34dp"
+        android:gravity="center_vertical" android:textColor="@color/agenda_widget_muted" android:maxLines="1"
+        android:ellipsize="end" android:text="Pengingat berikutnya" android:textSize="13sp"/>
+</LinearLayout>

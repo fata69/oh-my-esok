@@ -5,6 +5,7 @@ import 'package:jadwal/data/money_transaction.dart';
 import 'package:jadwal/data/payday_dao.dart';
 import 'package:jadwal/data/task.dart';
 import 'package:jadwal/state/money_store.dart';
+import 'package:jadwal/state/spending_insights.dart';
 import 'package:jadwal/ui/payday_page.dart';
 import 'package:jadwal/ui/theme.dart';
 import 'package:jadwal/ui/tx_editor_page.dart';
@@ -12,6 +13,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 class _Ledger extends ChangeNotifier implements MoneyStore {
+  @override
+  List<SubscriptionSuggestion> subscriptionSuggestions(DateTime day) =>
+      const [];
+
   _Ledger({this.balance = 900000, bool includeLater = false}) {
     final now = today();
     final next = DateTime(now.year, now.month, now.day + 2);

@@ -30,11 +30,13 @@ import 'motion.dart';
 import 'note_editor_page.dart';
 import 'notes_library.dart';
 import 'payday_page.dart';
+import 'wallet_deck.dart' show openWalletActivity;
 import 'patch_notes.dart';
 import 'tab_layout.dart';
 import 'task_editor.dart';
 import 'task_repeat.dart';
 import 'theme.dart';
+import 'swipe_actions.dart';
 import 'tx_editor_page.dart';
 
 class HomePage extends StatefulWidget {
@@ -89,6 +91,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
         debugPrint('Notification permission request failed: $error');
       });
       unawaited(_readStartupWidgetLinks());
+      unawaited(WidgetSync.refreshSnoozes());
       if (Platform.isAndroid) {
         _sharedReceipts = ReceiptInbox.changes.listen((_) {
           unawaited(_offerSharedReceipt());
@@ -131,6 +134,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   void _refreshCompletions() {
+    unawaited(WidgetSync.refreshSnoozes());
     final store = context.read<TaskStore>();
     unawaited(
       _queueCompletionUpdate(() async {
@@ -195,10 +199,9 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _openDayReview(DateTime date) async {
-    if (_dayReviewOpen) return;
+  DayReviewService _reviewService() {
     final tasks = context.read<TaskStore>();
-    final service = DayReviewService(
+    return DayReviewService(
       tasks: tasks,
       transactionsForDate: context.read<MoneyStore>().transactionsForDate,
       reconcileWidget: () async {
@@ -209,6 +212,11 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
       rescheduleReminder: TaskNotifier.instance.reschedule,
       pushWidget: () => WidgetSync.push(reportErrors: true),
     );
+  }
+
+  Future<void> _openDayReview(DateTime date) async {
+    if (_dayReviewOpen) return;
+    final service = _reviewService();
     _dayReviewOpen = true;
     try {
       await showDayReviewSheet(
@@ -382,24 +390,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
     if (result.deleted) {
       if (task == null) return;
-      await store.delete(task.id);
-      await TaskNotifier.instance.cancel(task.id);
-      await WidgetSync.push();
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: const Text('Tugas dihapus.'),
-          action: SnackBarAction(
-            label: 'Urungkan',
-            textColor: EsokColors.of(context).canvas,
-            onPressed: () async {
-              await store.restore(task);
-              await TaskNotifier.instance.schedule(task);
-              await WidgetSync.push();
-            },
-          ),
-        ),
-      );
+      await _deleteTask(task);
       return;
     }
 
@@ -465,6 +456,87 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
     await _jumpTo(destination);
   }
+
+  Future<void> _deleteTask(Task task) async {
+    final store = context.read<TaskStore>();
+    await store.delete(task.id);
+    await TaskNotifier.instance.cancel(task.id);
+    await WidgetSync.push();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: const Text('Tugas dihapus.'),
+        action: SnackBarAction(
+          label: 'Urungkan',
+          textColor: EsokColors.of(context).canvas,
+          onPressed: () async {
+            await store.restore(task);
+            await TaskNotifier.instance.schedule(task);
+            await WidgetSync.push();
+          },
+        ),
+      ),
+    );
+  }
+
+  Future<void> _moveTask(Task task) async {
+    final target = await showDatePicker(
+      context: context,
+      initialDate: task.date,
+      firstDate: DateTime(task.date.year - 10),
+      lastDate: DateTime(task.date.year + 10, 12, 31),
+      helpText: 'Pindahkan tugas',
+      cancelText: 'Batal',
+      confirmText: 'Pindahkan',
+    );
+    if (target == null || !mounted || dateKey(target) == task.scheduledDate) {
+      return;
+    }
+    try {
+      final result = await _reviewService().reschedule(
+        id: task.id,
+        from: task.date,
+        to: target,
+      );
+      if (!mounted) return;
+      if (!result.moved) {
+        _showMessage('Tugas ini sudah berubah. Coba buka lagi.');
+        return;
+      }
+      await _jumpTo(target);
+      if (result.issues.isNotEmpty && mounted) {
+        _showMessage(
+          'Tugas dipindahkan. Buka ulang untuk menyinkronkan pengingat.',
+        );
+      }
+    } catch (_) {
+      if (mounted) _showMessage('Jadwal belum bisa diubah.');
+    }
+  }
+
+  List<RowAction> _taskActions(Task task) => [
+    RowAction('Ubah tugas', Icons.edit_outlined, () => _openTask(task)),
+    if (task.isRecurring)
+      RowAction(
+        'Lewati kali ini',
+        Icons.skip_next_rounded,
+        () => _skipTask(task),
+      )
+    else ...[
+      if (!task.isDone)
+        RowAction(
+          'Jadwalkan ulang',
+          Icons.event_outlined,
+          () => _moveTask(task),
+        ),
+      RowAction(
+        'Hapus tugas',
+        Icons.delete_outline_rounded,
+        () => _deleteTask(task),
+        destructive: true,
+      ),
+    ],
+  ];
 
   Future<void> _openTask(Task task) async {
     if (!task.isRecurring) {
@@ -657,12 +729,30 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
     if (uri.host == 'money') {
       unawaited(WidgetSync.push());
-      if (uri.pathSegments.isNotEmpty && uri.pathSegments.first == 'new') {
+      if (uri.path == '/account') {
+        final id = uri.queryParameters['wallet'];
+        final account = context
+            .read<MoneyStore>()
+            .activeAccounts
+            .where((a) => a.id == id)
+            .firstOrNull;
+        if (account != null) {
+          await openWalletActivity(context, account);
+        } else {
+          widget.onOpenMoney?.call();
+        }
+      } else if (uri.path == '/bills') {
+        await openPaydayPage(context);
+      } else if (uri.pathSegments.isNotEmpty &&
+          uri.pathSegments.first == 'new') {
         if (!mounted) return;
         await Navigator.of(context).push<String>(
           MaterialPageRoute<String>(
-            builder: (_) =>
-                TxEditorPage(initialDate: today(), initialKind: 'expense'),
+            builder: (_) => TxEditorPage(
+              initialDate: today(),
+              initialKind: 'expense',
+              initialAccountId: uri.queryParameters['wallet'],
+            ),
           ),
         );
       } else {
@@ -673,7 +763,9 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
     if (uri.host == 'day') {
       if (uri.pathSegments.isEmpty) return;
-      final date = DateTime.tryParse(uri.pathSegments.first);
+      final date = uri.path == '/new'
+          ? today()
+          : DateTime.tryParse(uri.pathSegments.first);
       if (date == null) return;
       final day = dateOnly(date);
       _selectNotes(false);
@@ -871,6 +963,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 atEarliest: date == store.earliestAllowedDate,
                 onToggle: _toggle,
                 onOpen: _openTask,
+                actions: _taskActions,
                 onCreate: _openEditor,
                 onCloseDay: () => _openDayReview(date),
                 onPreviousReview: () =>
@@ -911,6 +1004,7 @@ class _DayPane extends StatefulWidget {
     required this.atEarliest,
     required this.onToggle,
     required this.onOpen,
+    required this.actions,
     required this.onCreate,
     required this.onCloseDay,
     required this.onPreviousReview,
@@ -923,6 +1017,7 @@ class _DayPane extends StatefulWidget {
   final bool atEarliest;
   final Future<void> Function(Task) onToggle;
   final ValueChanged<Task> onOpen;
+  final List<RowAction> Function(Task) actions;
   final VoidCallback onCreate;
   final VoidCallback onCloseDay;
   final VoidCallback onPreviousReview;
@@ -1009,12 +1104,16 @@ class _DayPaneState extends State<_DayPane> {
         final colors = EsokColors.of(context);
         List<Widget> rows(List<Task> group) => [
           for (final (index, task) in group.indexed)
-            _TaskRow(
+            SwipeActions(
               key: ValueKey(task.id),
-              task: task,
-              showDivider: index != group.length - 1,
-              onToggle: () => widget.onToggle(task),
-              onOpen: () => widget.onOpen(task),
+              inPager: true,
+              actions: widget.actions(task),
+              child: _TaskRow(
+                task: task,
+                showDivider: index != group.length - 1,
+                onToggle: () => widget.onToggle(task),
+                onOpen: () => widget.onOpen(task),
+              ),
             ),
         ];
         final isPast = widget.date.isBefore(today());
@@ -1215,7 +1314,6 @@ class _TaskAction extends StatelessWidget {
 
 class _TaskRow extends StatelessWidget {
   const _TaskRow({
-    super.key,
     required this.task,
     required this.showDivider,
     required this.onToggle,
@@ -1247,7 +1345,8 @@ class _TaskRow extends StatelessWidget {
     return Column(
       children: [
         Semantics(
-          label: '${task.title}, ${task.isDone ? 'selesai' : 'belum selesai'}',
+          label:
+              '${task.title}, ${task.important ? 'penting, ' : ''}${task.isDone ? 'selesai' : 'belum selesai'}',
           child: Row(
             children: [
               Semantics(
@@ -1278,6 +1377,8 @@ class _TaskRow extends StatelessWidget {
                             border: Border.all(
                               color: task.isDone
                                   ? checkedColor
+                                  : task.important
+                                  ? colors.tint
                                   : colors.outline.withValues(alpha: 0.72),
                               width: 1.65,
                             ),
@@ -1287,6 +1388,12 @@ class _TaskRow extends StatelessWidget {
                                   CupertinoIcons.checkmark,
                                   size: 13,
                                   color: Colors.white,
+                                )
+                              : task.important
+                              ? Icon(
+                                  Icons.flag_rounded,
+                                  size: 13,
+                                  color: colors.tint,
                                 )
                               : null,
                         ),
@@ -1381,8 +1488,22 @@ class _TaskTime extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return ValueListenableBuilder<Map<String, int>>(
+      valueListenable: WidgetSync.snoozes,
+      builder: (context, pending, _) => _badge(context, pending[task.id]),
+    );
+  }
+
+  Widget _badge(BuildContext context, int? until) {
     final colors = EsokColors.of(context);
-    final time = timeText(task.scheduledTime);
+    final now = DateTime.now();
+    final deferred =
+        !task.isDone && until != null && until > now.millisecondsSinceEpoch
+        ? DateTime.fromMillisecondsSinceEpoch(until)
+        : null;
+    final time = deferred == null
+        ? timeText(task.scheduledTime)
+        : '${dateOnly(deferred).isAfter(dateOnly(now)) ? 'Besok ' : ''}${timeText(deferred.toIso8601String().substring(11, 16))}';
     const style = TextStyle(
       fontSize: 13,
       fontFeatures: [FontFeature.tabularFigures()],
@@ -1400,7 +1521,16 @@ class _TaskTime extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(CupertinoIcons.bell, size: 14, color: colors.tint),
+            Icon(
+              deferred != null
+                  ? Icons.snooze_rounded
+                  : task.persistent
+                  ? Icons.notifications_active_rounded
+                  : CupertinoIcons.bell,
+              size: 14,
+              color: colors.tint,
+              semanticLabel: deferred != null ? 'Ditunda' : null,
+            ),
             const SizedBox(width: 4),
             Text(
               time,

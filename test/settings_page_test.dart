@@ -58,7 +58,8 @@ void main() {
     final handle = tester.ensureSemantics();
     await tester.pumpAndSettle();
     final soundLabel = find.text('Efek suara');
-    await tester.scrollUntilVisible(soundLabel, 210);
+    await tester.scrollUntilVisible(soundLabel.hitTestable(), 150);
+    await tester.pumpAndSettle();
     final sound = find.ancestor(
       of: soundLabel,
       matching: find.byType(SwitchListTile),

@@ -1,7 +1,9 @@
 package com.habib.jadwal
 
 /** Only these fields may leave the parser. Never forward notification text. */
-internal data class TransactionNotice(val amount: Long, val kind: String, val review: Boolean)
+internal data class TransactionNotice(
+    val amount: Long, val kind: String, val review: Boolean, val merchantKey: String? = null,
+)
 
 internal object TransactionNotices {
     val sources = mapOf(
@@ -47,6 +49,22 @@ internal object TransactionNotices {
     private val strongIncome = Regex("""\b(?:uang masuk|dana masuk|menerima|dikreditkan|credited|received)\b""")
     private val strongExpense = Regex("""\b(?:pembayaran|pembelian|membayar|terdebit|didebit|debited|payment|paid)\b""")
 
+    // Only explicit card/QR payment destinations. Never retain a raw message,
+    // recipient, reference number, email or account as the matching key.
+    private val destination = Regex(
+        """\b(?:di|merchant\s*:|at)\s+([a-z][a-z0-9 &'’.-]{1,46}?)(?=\s+(?:sebesar|senilai|sejumlah|berhasil|sukses|rp\.?\s*\d|idr\s*\d|pada|tanggal|dengan|menggunakan)|\s*[,!]|[.]?\s*$)"""
+    )
+    private val unsupported = Regex("""\b(?:anda|kamu|dompet|aplikasi|rekening|nomor|no|akun|bank|qris|merchant|toko|sini|atas nama|a[.]n|ref|transaksi|saldo)\b|\d{4}""")
+    private fun merchant(text: String): String? {
+        val label = destination.findAll(text).singleOrNull()?.groupValues?.get(1) ?: return null
+        if (unsupported.containsMatchIn(label)) return null
+        val normalized = label.replace(Regex("[^a-z0-9]"), "")
+        if (normalized.length !in 3..42 || normalized.count { it in 'a'..'z' } < 3) return null
+        return java.security.MessageDigest.getInstance("SHA-256")
+            .digest(("esok:merchant:v1:" + normalized).toByteArray(Charsets.UTF_8))
+            .joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
+    }
+
     fun parse(source: String, title: String, body: String): TransactionNotice? {
         if (source !in sources.values || title.length + body.length > 2048) return null
         val mail = source == "Gmail"
@@ -64,6 +82,7 @@ internal object TransactionNotices {
         if (!credit && !completed.containsMatchIn(text)) return null
         val strong: Regex = if (credit) strongIncome else strongExpense
         val review = mail || transfer || !strong.containsMatchIn(text)
-        return TransactionNotice(value, if (credit) "income" else "expense", review)
+        val key = if (!credit && !review) merchant(text) else null
+        return TransactionNotice(value, if (credit) "income" else "expense", review, key)
     }
 }

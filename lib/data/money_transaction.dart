@@ -11,6 +11,8 @@ class MoneyTransaction {
     this.time,
     this.note,
     this.detail,
+    this.merchantKey,
+    this.autoImported = false,
   });
 
   final String id;
@@ -24,6 +26,8 @@ class MoneyTransaction {
   final String? note;
   final String? detail;
   final int createdAt;
+  final String? merchantKey;
+  final bool autoImported;
 
   bool get isExpense => kind == 'expense';
   bool get isIncome => kind == 'income';
@@ -44,6 +48,7 @@ class MoneyTransaction {
     bool clearNote = false,
     String? detail,
     bool clearDetail = false,
+    bool? autoImported,
   }) {
     return MoneyTransaction(
       id: id,
@@ -57,6 +62,8 @@ class MoneyTransaction {
       note: clearNote ? null : (note ?? this.note),
       detail: clearDetail ? null : (detail ?? this.detail),
       createdAt: createdAt,
+      merchantKey: (kind ?? this.kind) == 'expense' ? merchantKey : null,
+      autoImported: autoImported ?? this.autoImported,
     );
   }
 
@@ -72,6 +79,8 @@ class MoneyTransaction {
     'note': note,
     'detail': detail,
     'created_at': createdAt,
+    'merchant_key': merchantKey,
+    'auto_import': autoImported ? 1 : 0,
   };
 
   factory MoneyTransaction.fromMap(Map<String, Object?> map) =>
@@ -86,6 +95,8 @@ class MoneyTransaction {
         time: map['time'] as String?,
         note: map['note'] as String?,
         detail: map['detail'] as String?,
+        merchantKey: map['merchant_key'] as String?,
+        autoImported: map['auto_import'] == 1,
         createdAt: map['created_at'] as int? ?? 0,
       );
 
@@ -101,6 +112,8 @@ class MoneyTransaction {
     'note': note,
     'detail': detail,
     'createdAt': createdAt,
+    if (merchantKey != null) 'merchantKey': merchantKey,
+    if (autoImported) 'autoImported': true,
   };
 
   factory MoneyTransaction.fromJson(Map<String, Object?> json) =>
@@ -115,6 +128,8 @@ class MoneyTransaction {
         time: json['time'] as String?,
         note: json['note'] as String?,
         detail: json['detail'] as String?,
+        merchantKey: json['merchantKey'] as String?,
+        autoImported: json['autoImported'] == true,
         createdAt: (json['createdAt'] as num?)?.toInt() ?? 0,
       );
 }

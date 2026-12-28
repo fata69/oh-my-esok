@@ -9,9 +9,11 @@ import '../data/money_transaction.dart';
 import '../data/payday_dao.dart';
 import '../data/task.dart';
 import '../state/money_store.dart';
+import '../state/spending_insights.dart';
 import '../state/settings_store.dart';
 import '../state/payday_projection.dart';
 import '../util/format.dart';
+import '../widget/wallet_snapshot.dart';
 import 'amount_privacy.dart';
 import 'glass_controls.dart';
 import 'motion.dart';
@@ -86,6 +88,9 @@ class _PaydayPage extends StatelessWidget {
     };
     final now = today();
     final day = dateKey(now);
+    final suggestions = context.amountsHidden
+        ? const <SubscriptionSuggestion>[]
+        : store.subscriptionSuggestions(now);
     final settings = context.watch<SettingsStore?>();
     final reserve = settings?.reserveFor(account?.id ?? '') ?? 0;
     final daily = projection.dailyAllowance(day, reserve: reserve);
@@ -256,6 +261,26 @@ class _PaydayPage extends StatelessWidget {
             subtitle: Text('${otherRows.length} tagihan'),
             children: otherRows,
           ),
+        if (suggestions.isNotEmpty) ...[
+          const SizedBox(height: 20),
+          Text(
+            'Kemungkinan langganan',
+            style: text.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 10),
+          for (final suggestion in suggestions)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: _PlanRow(
+                icon: Icons.autorenew_rounded,
+                title: suggestion.name ?? 'Pembayaran bulanan',
+                subtitle:
+                    '${_shortDay(dateKey(suggestion.next))} · ${store.accountName(suggestion.accountId)}',
+                trailing: Text(context.money(suggestion.amount)),
+                onTap: () => _addBill(context, store, suggestion: suggestion),
+              ),
+            ),
+        ],
       ],
     );
   }
@@ -433,6 +458,14 @@ class _BillPageState extends State<_BillPage> {
               )
               .firstOrNull
         : null;
+    final unpaid =
+        payment == null && account != null && !account.archived && plan != null
+        ? upcomingBills(plan, {
+                account.id: store.balanceForAccount(account.id),
+              }, today())
+              .where((b) => b['id'] == bill.id && b['date'] == widget.dueDate)
+              .firstOrNull
+        : null;
     final text = Theme.of(context).textTheme;
     return _PlanPage(
       title: bill.name,
@@ -445,6 +478,11 @@ class _BillPageState extends State<_BillPage> {
         Text(context.money(bill.amount), style: text.headlineMedium),
         const SizedBox(height: 4),
         Text(store.accountName(bill.accountId), style: text.bodyMedium),
+        if (unpaid != null && !context.amountsHidden)
+          Text(
+            unpaid['short'] == true ? 'Saldo belum cukup' : 'Saldo cukup',
+            style: text.bodyMedium,
+          ),
         if (projected != null) ...[
           const SizedBox(height: 8),
           Text(
@@ -595,19 +633,25 @@ Future<bool> _editSchedule(BuildContext context, MoneyStore store) async {
       false;
 }
 
-Future<void> _addBill(BuildContext context, MoneyStore store) async {
+Future<void> _addBill(
+  BuildContext context,
+  MoneyStore store, {
+  SubscriptionSuggestion? suggestion,
+}) async {
   if (store.activeAccounts.isEmpty) {
     _message(context, 'Tambahkan atau aktifkan dompet terlebih dahulu.');
     return;
   }
   await _showPlanSheet<bool>(
     context,
-    builder: (_) => _PlanForm(store: store, isBill: true),
+    builder: (_) =>
+        _PlanForm(store: store, isBill: true, suggestion: suggestion),
   );
 }
 
 class _PlanForm extends StatefulWidget {
-  const _PlanForm({required this.store, required this.isBill});
+  const _PlanForm({required this.store, required this.isBill, this.suggestion});
+  final SubscriptionSuggestion? suggestion;
 
   final MoneyStore store;
   final bool isBill;
@@ -618,20 +662,25 @@ class _PlanForm extends StatefulWidget {
 
 class _PlanFormState extends State<_PlanForm> {
   final _form = GlobalKey<FormState>();
-  final _name = TextEditingController();
-  final _amount = TextEditingController();
+  late final _name = TextEditingController(text: widget.suggestion?.name);
+  late final _amount = TextEditingController(
+    text: widget.suggestion?.amount.toString(),
+  );
   late final List<Account> _accounts = widget.store.activeAccounts;
   PaydaySchedule? get _schedule => widget.store.paydayPlan?.schedule;
   late String _accountId =
+      widget.suggestion?.accountId ??
       _accounts
           .where((account) => account.id == _schedule?.accountId)
           .firstOrNull
           ?.id ??
       _accounts.first.id;
   late DateTime? _date = widget.isBill
-      ? today()
+      ? widget.suggestion?.next ?? today()
       : DateTime.tryParse(_schedule?.date ?? '');
-  late bool _monthly = widget.isBill ? false : (_schedule?.monthly ?? true);
+  late bool _monthly = widget.isBill
+      ? widget.suggestion != null
+      : (_schedule?.monthly ?? true);
   bool _saving = false;
 
   @override

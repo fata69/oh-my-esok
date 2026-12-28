@@ -6,6 +6,12 @@ fun main() {
         TransactionNotice(10000, "income", false))
     check(read("Kamu berhasil menerima Rp25.042 dari teman") == TransactionNotice(25042, "income", false))
     check(read("Pembayaran QRIS berhasil Rp 125.000,00") == TransactionNotice(125000, "expense", false))
+    val merchant = read("Pembayaran QRIS di McDonald's sebesar Rp25.000 berhasil")?.merchantKey
+    check(merchant == "7411dae0d6496adbdd83ccf6ff9278e1e1c1f159ed9c359f2f8447c39771dae9")
+    check(read("Pembayaran Rp20.000 di MCDONALDS berhasil")?.merchantKey == merchant)
+    check(read("Pembayaran Rp20.000 di rekening 12345678 berhasil")?.merchantKey == null)
+    check(read("Transfer keluar ke teman di McDonalds Rp20.000 berhasil")?.merchantKey == null)
+    check(TransactionNotices.parse("Gmail", "DANA", "Pembayaran Rp10.000 di McDonalds berhasil")?.merchantKey == null)
     check(read("Transfer keluar IDR 150000 berhasil") == TransactionNotice(150000, "expense", true))
     check(read("Top up berhasil Rp50.000")?.review == true)
     check(TransactionNotices.parse("Gmail", "Bank Jago", "Pembayaran berhasil Rp 1.000.000") ==

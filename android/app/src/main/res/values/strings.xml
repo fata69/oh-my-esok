@@ -14,6 +14,7 @@
     <string name="widget_upcoming_description">%1$s. %2$s. Buka agenda.</string>
     <string name="widget_with_time">%1$s, pukul %2$s</string>
     <string name="widget_empty_today">Belum ada jadwal hari ini.</string>
+    <string name="widget_next_wallet">Ganti dompet</string>
     <string name="widget_add_transaction">Catat transaksi</string>
     <string name="widget_money_today">Keluar hari ini</string>
     <string name="widget_money_month_short">Bulan ini</string>

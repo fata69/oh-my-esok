@@ -7,6 +7,7 @@ import 'package:home_widget/home_widget.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/database.dart';
+import 'wallet_snapshot.dart';
 import '../data/money_transaction_dao.dart';
 import '../data/task.dart';
 import '../data/task_dao.dart';
@@ -33,8 +34,40 @@ class WidgetSync {
     );
   }
 
-  static Future<void> push({bool reportErrors = false}) async {
+  static final snoozes = ValueNotifier<Map<String, int>>(const {});
+
+  static Future<void> refreshSnoozes() async {
+    if (!Platform.isAndroid) return;
     try {
+      final next =
+          await _androidReminders.invokeMapMethod<String, int>('readSnoozes') ??
+          const <String, int>{};
+      if (!mapEquals(snoozes.value, next)) snoozes.value = next;
+    } on PlatformException {
+      // Keep the previous labels if Android is still restoring its alarms.
+    } on MissingPluginException {
+      // Headless tasks may not have an activity-bound channel.
+    }
+  }
+
+  static Future<void>? _pushTail;
+  static Future<void> push({bool reportErrors = false}) async {
+    // Serialize overlapping writes, then release completed futures (and their zones).
+    final previous = _pushTail;
+    final next = previous == null
+        ? _push(reportErrors: reportErrors)
+        : previous.then((_) => _push(reportErrors: reportErrors));
+    final tail = _pushTail = next.catchError((Object _) {});
+    try {
+      await next;
+    } finally {
+      if (identical(_pushTail, tail)) _pushTail = null;
+    }
+  }
+
+  static Future<void> _push({required bool reportErrors}) async {
+    try {
+      if (snoozes.value.isNotEmpty) await refreshSnoozes();
       final db = await AppDatabase.open();
       final now = today();
       final taskDays = _agendaSnapshot(await TaskDao(db).all(), now);
@@ -59,17 +92,38 @@ class WidgetSync {
       }
       final prefs = await SharedPreferences.getInstance();
       final masked = prefs.getBool('hide_amounts') ?? false;
+      final snapshot = await walletSnapshot(
+        db,
+        now,
+        prefs.getString('favorite_wallet'),
+        masked,
+      );
+      if (Platform.isAndroid && snapshot['walletId'] != null) {
+        await attachWalletPrints(
+          snapshot,
+          (id) => prefs.getString('wallet_art_$id'),
+        );
+      }
       await HomeWidget.saveWidgetData<String>(
         'money_summary_json',
         jsonEncode({
+          ...snapshot,
           'today': todayOut,
           'date': dateKey(now),
           'month': monthOut,
           'monthIn': monthIn,
           'masked': masked,
+          'billAlerts': prefs.getBool('bill_alerts') ?? true,
         }),
       );
 
+      await HomeWidget.updateWidget(
+        qualifiedAndroidName: 'com.habib.jadwal.SmartWalletProvider',
+      );
+      if (Platform.isAndroid) {
+        await const MethodChannel('esok/settings')
+            .invokeMethod<void>('syncBills');
+      }
       final soundEnabled = prefs.getBool('sound_enabled') ?? true;
       final checkId =
           prefs.getString('sound_check_id') ??

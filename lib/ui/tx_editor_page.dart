@@ -78,6 +78,8 @@ class _TxEditorPageState extends State<TxEditorPage> {
   bool _saving = false;
   bool _scanning = false;
   bool _manualKindChosen = false;
+  bool _manualCategory = false;
+  String? _suggestedCategory;
   bool _hasScanDraft = false;
   late final String _entryId =
       widget.transaction?.id ?? widget.suggestion?.id ?? const Uuid().v4();
@@ -115,6 +117,9 @@ class _TxEditorPageState extends State<TxEditorPage> {
     _noteController = TextEditingController(
       text: transaction?.note ?? bill?.name ?? '',
     );
+    if (!_isEditing && bill == null && transaction == null) {
+      _noteController.addListener(_suggestCategory);
+    }
     if (!_isEditing) {
       WidgetsBinding.instance.addPostFrameCallback((_) async {
         if (!mounted) return;
@@ -130,6 +135,23 @@ class _TxEditorPageState extends State<TxEditorPage> {
     _categoryNameController.dispose();
     _categoryScroll.dispose();
     super.dispose();
+  }
+
+  void _suggestCategory() {
+    if (!mounted ||
+        _manualCategory ||
+        _hasScanDraft ||
+        _kind != 'expense' ||
+        _scanning) {
+      return;
+    }
+    final store = context.read<MoneyStore>();
+    final next = store.merchants.forNote(_noteController.text);
+    if (next == _suggestedCategory) return;
+    setState(() {
+      _suggestedCategory = next;
+      _categoryId = next ?? store.expenseCategories.firstOrNull?.id;
+    });
   }
 
   void _ensureSelections() {
@@ -237,6 +259,8 @@ class _TxEditorPageState extends State<TxEditorPage> {
     }
     setState(() {
       _kind = kind;
+      _suggestedCategory = null;
+      _manualCategory = false;
       _creatingCategory = false;
       _draftCategoryIconId = null;
       _categoryError = null;
@@ -253,6 +277,9 @@ class _TxEditorPageState extends State<TxEditorPage> {
       }
     });
     _ensureSelections();
+    if (!_isEditing && widget.suggestion == null && widget.initialBill == null) {
+      _suggestCategory();
+    }
   }
 
   Future<void> _pickDate() async {
@@ -349,6 +376,7 @@ class _TxEditorPageState extends State<TxEditorPage> {
       if (!mounted || _kind != kind || !_creatingCategory) return;
       FocusScope.of(context).unfocus();
       setState(() {
+        _manualCategory = true;
         _categoryId = category.id;
         _creatingCategory = false;
         _draftCategoryIconId = null;
@@ -442,6 +470,9 @@ class _TxEditorPageState extends State<TxEditorPage> {
         time: widget.transaction?.time ?? widget.suggestion?.time,
         note: note.isEmpty ? null : note,
         detail: _detail,
+        merchantKey: _kind == 'expense'
+            ? (widget.transaction ?? widget.suggestion)?.merchantKey
+            : null,
         createdAt:
             widget.transaction?.createdAt ??
             widget.suggestion?.createdAt ??
@@ -813,7 +844,10 @@ class _TxEditorPageState extends State<TxEditorPage> {
                               ? store.categoryName(_categoryId)
                               : null,
                           controller: _categoryScroll,
-                          onSelect: (id) => setState(() => _categoryId = id),
+                          onSelect: (id) => setState(() {
+                            _manualCategory = true;
+                            _categoryId = id;
+                          }),
                           onEditIcon: _changeCategoryIcon,
                           onNew: () => setState(() {
                             _creatingCategory = true;

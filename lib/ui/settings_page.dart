@@ -308,7 +308,7 @@ class _SettingsPageState extends State<SettingsPage>
             icon: CupertinoIcons.bell,
             subtitle: switch (_notifications) {
               true =>
-                'Diizinkan · Selesaikan atau tunda 10 menit dari notifikasi',
+                'Diizinkan · Selesaikan atau pilih waktu tunda dari notifikasi',
               false => 'Nonaktif · Ketuk untuk mengizinkan notifikasi',
               null => 'Periksa izin di Android',
             },
@@ -332,6 +332,16 @@ class _SettingsPageState extends State<SettingsPage>
             icon: CupertinoIcons.clock,
             subtitle: _leadOptions[settings.leadMinutes] ?? _leadOptions[60],
             onTap: _openLeadDuration,
+          ),
+          _SettingsRow.toggle(
+            title: 'Pengingat tagihan',
+            icon: CupertinoIcons.creditcard,
+            subtitle: 'Pukul 09.00 saat jatuh tempo dan H−1 jika saldo kurang',
+            value: settings.billAlerts,
+            onToggle: (enabled) async {
+              await settings.setBillAlerts(enabled);
+              await WidgetSync.push();
+            },
           ),
           _SettingsRow(
             title: 'Alarm presisi',

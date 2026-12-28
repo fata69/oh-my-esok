@@ -60,6 +60,7 @@ class TaskWidgetProvider : AppWidgetProvider() {
             val date: LocalDate,
             val tasks: List<JSONObject>,
             val next: Upcoming?,
+            val snoozed: Map<String, AgendaReminders.Snoozed> = emptyMap(),
         ) {
             val done = tasks.count { it.optBoolean("done") }
 
@@ -77,14 +78,16 @@ class TaskWidgetProvider : AppWidgetProvider() {
             for (item in agenda.tasks) {
                 if (item.optBoolean("done")) continue
                 val until = snoozes[item.optString("id")] ?: continue
-                val local = Instant.ofEpochMilli(until).atZone(ZoneId.systemDefault())
+                val local = Instant.ofEpochMilli(until.until).atZone(ZoneId.systemDefault())
                 item.put("snooze", local.format(DateTimeFormatter.ofPattern("HH.mm")))
+                item.put("tomorrow", local.toLocalDate().isAfter(agenda.date))
             }
-            return agenda
+            return agenda.copy(snoozed = snoozes)
         }
 
         internal fun clockLabel(item: JSONObject): String =
-            if (item.has("snooze")) "Tunda · " + item.getString("snooze")
+            if (item.optBoolean("tomorrow")) "Besok " + item.getString("snooze")
+            else if (item.has("snooze")) "Tunda · " + item.getString("snooze")
             else item.optString("time").replace(':', '.')
 
         internal fun agendaFromSnapshot(
@@ -138,6 +141,7 @@ class TaskWidgetProvider : AppWidgetProvider() {
             val manager = AppWidgetManager.getInstance(context)
             val ids = manager.getAppWidgetIds(ComponentName(context, TaskWidgetProvider::class.java))
             for (id in ids) update(context, manager, id)
+            refreshSmartWallet(context)
         }
 
         private fun update(
@@ -163,13 +167,16 @@ class TaskWidgetProvider : AppWidgetProvider() {
 
         private fun visibility(visible: Boolean) = if (visible) View.VISIBLE else View.GONE
 
+        internal fun taskLabel(item: JSONObject) =
+            (if (item.optBoolean("important") && !item.optBoolean("done")) "⚑ " else "") + item.optString("title")
+
         internal fun doneLabel(title: String): CharSequence =
             if (title.isNotEmpty()) SpannableString(title).apply {
                 setSpan(StrikethroughSpan(), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             } else title
 
         internal fun taskDescription(context: Context, item: JSONObject): String {
-            val title = item.optString("title")
+            val title = taskLabel(item)
             val time = clockLabel(item)
             val action = if (item.optBoolean("done")) R.string.widget_uncheck_task else R.string.widget_check_task
             return withTime(context, context.getString(action, title), time)
@@ -238,7 +245,7 @@ class TaskWidgetProvider : AppWidgetProvider() {
             // A standalone row uses a direct broadcast and can animate in place.
             // Multiple tasks use a scrollable collection with one broadcast per row.
             if (single != null) {
-                val title = single.optString("title")
+                val title = taskLabel(single)
                 val done = single.optBoolean("done")
                 views.setTextViewText(R.id.widget_single_title, title)
                 views.setTextViewText(R.id.widget_single_done_title, doneLabel(title))

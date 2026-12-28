@@ -9,6 +9,66 @@ import 'package:material_ui/material_ui.dart';
 void main() {
   setUpAll(() => initializeDateFormatting('id_ID'));
 
+  for (final clear in [false, true]) {
+    testWidgets(
+      'quick repeat and manual clock override on a compact dark editor clear=$clear',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(338, 790);
+        addTearDown(tester.view.reset);
+        TaskEditorResult? result;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: EsokTheme.dark(),
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => TextButton(
+                  onPressed: () async {
+                    result = await showModalBottomSheet<TaskEditorResult>(
+                      context: context,
+                      isScrollControlled: true,
+                      builder: (_) => TaskEditorSheet(initialDate: today()),
+                    );
+                  },
+                  child: const Text('Tambah'),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('Tambah'));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byType(TextField).first,
+          'gym setiap Senin jam 5 sore',
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('17.00'), findsOneWidget);
+        expect(find.text('Setiap Senin'), findsOneWidget);
+        await tester.tap(find.byTooltip('Tandai penting'));
+        await tester.tap(
+          find.byTooltip('Ingatkan tiap 15 menit sampai selesai'),
+        );
+        await tester.pumpAndSettle();
+        if (clear) {
+          await tester.tap(find.byTooltip('Hapus jam'));
+          await tester.pumpAndSettle();
+          expect(find.text('Tambah jam'), findsOneWidget);
+        }
+        await tester.tap(find.widgetWithText(FilledButton, 'Simpan'));
+        await tester.pumpAndSettle();
+        final saved = result!.task!;
+        expect(saved.title, 'Gym');
+        expect(saved.date.weekday, DateTime.monday);
+        expect(saved.repeatWeekdays, [1]);
+        expect(saved.important, isTrue);
+        expect(saved.persistent, !clear);
+        expect(saved.scheduledTime, clear ? null : '17:00');
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
   for (final (option, start, title, time, summary, weekdays, dates) in [
     (
       'Senin–Jumat',

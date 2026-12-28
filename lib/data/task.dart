@@ -32,6 +32,8 @@ class Task {
     this.repeatUntil,
     this.isSkipped = false,
     this.isProjected = false,
+    this.important = false,
+    this.persistent = false,
   });
 
   final String id;
@@ -48,6 +50,8 @@ class Task {
   final String? seriesId;
   final bool isSkipped;
   final bool isProjected;
+  final bool important;
+  final bool persistent;
 
   bool get isRecurring => repeatWeekdays.isNotEmpty || seriesId != null;
   bool get isOccurrence => seriesId != null && id.startsWith('occ:');
@@ -78,6 +82,8 @@ class Task {
     isDone: false,
     repeatWeekdays: repeatWeekdays,
     isProjected: true,
+    important: important,
+    persistent: persistent,
   );
 
   DateTime get date => DateTime.parse(scheduledDate);
@@ -111,6 +117,8 @@ class Task {
     String? notes,
     bool clearNotes = false,
     bool? isDone,
+    bool? important,
+    bool? persistent,
     List<int>? repeatWeekdays,
   }) {
     return Task(
@@ -120,6 +128,8 @@ class Task {
       scheduledTime: clearTime ? null : (scheduledTime ?? this.scheduledTime),
       notes: clearNotes ? null : (notes ?? this.notes),
       isDone: isDone ?? this.isDone,
+      important: important ?? this.important,
+      persistent: !clearTime && (persistent ?? this.persistent),
       createdAt: createdAt,
       repeatWeekdays: repeatWeekdays ?? this.repeatWeekdays,
       seriesId: seriesId,
@@ -136,6 +146,8 @@ class Task {
     'scheduled_time': scheduledTime,
     'notes': notes,
     'is_done': isDone ? 1 : 0,
+    'important': important ? 1 : 0,
+    'persistent': persistent && scheduledTime != null ? 1 : 0,
     'created_at': createdAt,
     if (isRecurring) 'repeat_weekdays': repeatWeekdays.join(','),
     if (seriesId != null) 'series_id': seriesId,
@@ -158,6 +170,8 @@ class Task {
         .toList(growable: false),
     seriesId: map['series_id'] as String?,
     repeatUntil: map['repeat_until'] as String?,
+    important: map['important'] == 1,
+    persistent: map['persistent'] == 1 && map['scheduled_time'] != null,
     isSkipped: map['is_skipped'] == 1 || map['is_skipped'] == 2,
     isProjected: map['is_skipped'] == 2,
   );
@@ -167,5 +181,6 @@ class Task {
     'title': title,
     'time': scheduledTime ?? '',
     'done': isDone,
+    if (important) 'important': true,
   };
 }

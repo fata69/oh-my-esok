@@ -110,6 +110,8 @@ class BackupService {
     'notes': task.notes,
     'isDone': task.isDone,
     'createdAt': task.createdAt,
+    if (task.important) 'important': true,
+    if (task.persistent) 'persistent': true,
     if (task.isRecurring) 'repeatWeekdays': task.repeatWeekdays,
     if (task.seriesId != null) 'seriesId': task.seriesId,
     if (task.repeatUntil != null) 'repeatUntil': task.repeatUntil,
@@ -244,6 +246,10 @@ class BackupService {
           notes: json['notes'] as String?,
           isDone: json['isDone'] == true || json['isDone'] == 1,
           createdAt: _epoch(json['createdAt']),
+          important: json['important'] == true,
+          persistent:
+              json['persistent'] == true &&
+              (json['time'] ?? json['scheduled_time']) != null,
           repeatWeekdays: version >= 6
               ? (json['repeatWeekdays'] as List?)?.cast<int>().toList() ??
                     const []
@@ -298,6 +304,12 @@ class BackupService {
           'time': json['time'],
           'note': json['note'],
           'detail': json['detail'],
+          'autoImported':
+              json['autoImported'] == true &&
+              (json['id'] as String).startsWith('notice-'),
+          if (json['merchantKey'] case final String key
+              when RegExp(r'^[0-9a-f]{64}$').hasMatch(key))
+            'merchantKey': key,
           'createdAt': _epoch(json['createdAt']),
         }),
       ),
