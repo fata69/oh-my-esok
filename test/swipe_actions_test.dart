@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart' show DeviceGestureSettings;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jadwal/ui/swipe_actions.dart';
 import 'package:jadwal/ui/theme.dart';
@@ -12,6 +13,12 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           theme: EsokTheme.light(),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              gestureSettings: const DeviceGestureSettings(touchSlop: 8),
+            ),
+            child: child!,
+          ),
           home: Scaffold(
             body: PageView(
               onPageChanged: (index) => page = index,
@@ -50,7 +57,13 @@ void main() {
       expect(taps, 1);
       expect(find.byTooltip('Hapus'), findsNothing);
       final right = tester.getCenter(target) + const Offset(135, 0);
-      await tester.dragFrom(right, const Offset(-176, 0));
+      // Small steps let the surrounding PageView compete for the drag.
+      final finger = await tester.startGesture(right);
+      for (var i = 0; i < 22; i++) {
+        await finger.moveBy(const Offset(-8, 0));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await finger.up();
       await tester.pumpAndSettle();
       expect(page, 0);
       expect(deletes, 0);

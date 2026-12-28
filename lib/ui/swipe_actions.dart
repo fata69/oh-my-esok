@@ -62,6 +62,8 @@ class _SwipeActionsState extends State<SwipeActions>
   @override
   Widget build(BuildContext context) {
     final colors = EsokColors.of(context);
+    // Match the PageView threshold so slow swipes reach the row first.
+    final gestureSettings = MediaQuery.maybeGestureSettingsOf(context);
     final buttons = Material(
       color: colors.control,
       child: Row(
@@ -94,6 +96,7 @@ class _SwipeActionsState extends State<SwipeActions>
             _RowSwipe: GestureRecognizerFactoryWithHandlers<_RowSwipe>(
               () => _RowSwipe(),
               (drag) {
+                drag.gestureSettings = gestureSettings;
                 drag.accept = (dx) =>
                     !widget.inPager ||
                     _open ||
